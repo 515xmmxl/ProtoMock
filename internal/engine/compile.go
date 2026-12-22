@@ -19,6 +19,10 @@ type compiledRoute struct {
 func compileRoutes(routes []config.Route) ([]*compiledRoute, error) {
 	out := make([]*compiledRoute, 0, len(routes))
 	for i := range routes {
+		if routes[i].Disabled {
+			// 停用路由保留配置但不参与匹配
+			continue
+		}
 		compiled, err := compileRoute(routes[i])
 		if err != nil {
 			return nil, fmt.Errorf("路由 %q 编译失败: %w", routes[i].Name, err)

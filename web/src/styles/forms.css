@@ -122,6 +122,11 @@ textarea.code {
   font-size: 11px;
 }
 
+.field > span .lock-hint {
+  margin-left: 4px;
+  font-style: normal;
+}
+
 .section-title {
   display: flex;
   align-items: center;
@@ -179,6 +184,19 @@ textarea.code {
   border-radius: 8px;
   background: rgba(34, 211, 238, 0.06);
   border: 1px solid rgba(34, 211, 238, 0.18);
+}
+
+.hint.callout.callout-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.callout-row .callout-text {
+  min-width: 0;
+  word-break: break-all;
 }
 
 .hint code {

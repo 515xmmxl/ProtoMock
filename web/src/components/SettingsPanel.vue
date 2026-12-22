@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue'
 import type { Config, Health } from '../types'
+import { projectBaseURL } from '../utils'
 
-defineProps<{
+const props = defineProps<{
   config: Config
   health: Health | null
   saving: boolean
@@ -10,7 +12,30 @@ defineProps<{
 const emit = defineEmits<{
   save: []
   reload: []
+  'import-config': [file: File]
+  'export-config': []
 }>()
+
+const importInput = ref<HTMLInputElement | null>(null)
+
+function triggerImport() {
+  importInput.value?.click()
+}
+
+function onImportFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  emit('import-config', file)
+}
+
+const firstProjectURL = computed(() => {
+  const project = props.config.projects[0]
+  return project ? projectBaseURL(project) : 'http://127.0.0.1:3000'
+})
+
+const firstProjectWSURL = computed(() => firstProjectURL.value.replace(/^http/, 'ws'))
 </script>
 
 <template>
@@ -18,10 +43,19 @@ const emit = defineEmits<{
     <div class="panel-header">
       <div>
         <h2>服务设置</h2>
-        <p class="muted">监听地址、端口与 TLS 变更会写入配置文件并在重启后生效；路由与 CORS 保存后立即热生效。</p>
+        <p class="muted">
+          管理台监听地址与端口保存后自动生效；各项目的模拟地址、端口、CORS 与 TLS 请在“模拟路由 → 项目设置”中配置。
+        </p>
       </div>
       <div class="panel-actions">
-        <button class="btn ghost" type="button" @click="emit('reload')">从文件重新加载</button>
+        <button
+          class="btn ghost"
+          type="button"
+          title="丢弃当前未保存的修改，重新读取磁盘上的配置文件并应用"
+          @click="emit('reload')"
+        >
+          从文件重新加载
+        </button>
         <button class="btn primary" type="button" :disabled="saving" @click="emit('save')">
           {{ saving ? '保存中...' : '保存并应用' }}
         </button>
@@ -30,45 +64,45 @@ const emit = defineEmits<{
 
     <div class="settings-layout">
       <div class="card settings-card">
-        <div class="section-title">服务监听</div>
+        <div class="section-title">管理台监听</div>
         <div class="field-row">
           <label class="field grow">
             <span>监听地址 host</span>
-            <input v-model="config.server.host" placeholder="127.0.0.1" />
-          </label>
-          <label class="field port-field">
-            <span>模拟端口 mock_port</span>
-            <input v-model.number="config.server.mock_port" type="number" min="1" max="65535" />
+            <input v-model="config.admin.host" placeholder="127.0.0.1" />
           </label>
           <label class="field port-field">
             <span>管理台端口 admin_port</span>
-            <input v-model.number="config.server.admin_port" type="number" min="1" max="65535" />
-          </label>
-        </div>
-
-        <label class="checkbox-field standalone">
-          <input v-model="config.server.cors" type="checkbox" />
-          <span>启用 CORS（自动处理 OPTIONS 预检，并附加跨域响应头）</span>
-        </label>
-
-        <div class="section-title">HTTPS / WSS</div>
-        <label class="checkbox-field standalone">
-          <input v-model="config.server.tls.enabled" type="checkbox" />
-          <span>启用 TLS（模拟服务使用 HTTPS/WSS）</span>
-        </label>
-        <div class="field-row" :class="{ disabled: !config.server.tls.enabled }">
-          <label class="field grow">
-            <span>证书文件 cert_file（留空则自动生成自签证书）</span>
-            <input v-model="config.server.tls.cert_file" :disabled="!config.server.tls.enabled" placeholder="例如 certs/server.crt" />
-          </label>
-          <label class="field grow">
-            <span>私钥文件 key_file</span>
-            <input v-model="config.server.tls.key_file" :disabled="!config.server.tls.enabled" placeholder="例如 certs/server.key" />
+            <input v-model.number="config.admin.admin_port" type="number" min="1" max="65535" />
           </label>
         </div>
         <div class="hint">
-          启用 TLS 且未配置证书时，ProtoMock 会在启动时生成仅用于本地联调的自签证书；客户端需忽略证书校验（curl 加
-          <code>-k</code>）。
+          修改管理台地址或端口保存后，服务会自动切换到新地址，页面将跟随跳转；若新端口被占用会提示错误并保留原有监听。
+        </div>
+
+        <div class="section-title">模拟服务项目</div>
+        <div v-if="config.projects.length === 0" class="empty">暂无项目</div>
+        <div v-for="project in config.projects" :key="project.id" class="project-address-row">
+          <span class="project-address-name">{{ project.name || '未命名项目' }}</span>
+          <code>{{ projectBaseURL(project) }}</code>
+          <span class="muted">{{ project.routes.length }} 条路由</span>
+        </div>
+        <div class="hint">项目监听地址、端口、CORS 与 TLS 请在“模拟路由 → 项目设置”里按项目修改。</div>
+
+        <div class="section-title">配置导入 / 导出</div>
+        <div class="config-io-actions">
+          <button class="btn ghost" type="button" :disabled="saving" @click="triggerImport">导入配置</button>
+          <button class="btn ghost" type="button" :disabled="saving" @click="emit('export-config')">导出配置</button>
+          <input
+            ref="importInput"
+            class="visually-hidden"
+            type="file"
+            accept=".yaml,.yml,.json"
+            @change="onImportFileChange"
+          />
+        </div>
+        <div class="hint">
+          导出当前配置为 YAML 文件，可分享给同事或另一台电脑；导入 YAML / JSON 文件会替换当前全部项目与路由并立即生效（兼容旧版 v1
+          配置自动迁移）。
         </div>
       </div>
 
@@ -77,8 +111,6 @@ const emit = defineEmits<{
         <dl class="info-list">
           <dt>版本</dt>
           <dd>{{ health?.version || '-' }}</dd>
-          <dt>模拟服务地址</dt>
-          <dd><code>{{ health?.mock_url || '-' }}</code></dd>
           <dt>管理台地址</dt>
           <dd><code>{{ health?.admin_url || '-' }}</code></dd>
           <dt>配置文件</dt>
@@ -87,9 +119,9 @@ const emit = defineEmits<{
         <div class="section-title">快速验证</div>
         <div class="snippet">
           <span class="sub-label">HTTP / SSE</span>
-          <pre>curl {{ health?.mock_url }}/api/hello</pre>
+          <pre>curl {{ firstProjectURL }}/api/hello</pre>
           <span class="sub-label">WebSocket</span>
-          <pre>ws{{ (health?.mock_url || 'http://127.0.0.1:3000').slice(4) }}/ws</pre>
+          <pre>{{ firstProjectWSURL }}/ws</pre>
         </div>
         <div class="hint" v-pre>
           响应模板可用：<code>{{path "id"}}</code> <code>{{query "key"}}</code>

@@ -18,10 +18,13 @@ func (e *Engine) adminHandler() http.Handler {
 	mux.HandleFunc("GET /api/health", e.handleHealth)
 	mux.HandleFunc("GET /api/config", e.handleGetConfig)
 	mux.HandleFunc("PUT /api/config", e.handlePutConfig)
+	mux.HandleFunc("POST /api/config/import", e.handleImportConfig)
+	mux.HandleFunc("POST /api/config/export", e.handleExportConfig)
 	mux.HandleFunc("POST /api/reload", e.handleReload)
 	mux.HandleFunc("GET /api/logs", e.handleLogs)
 	mux.HandleFunc("DELETE /api/logs", e.handleClearLogs)
 	mux.HandleFunc("GET /api/logs/stream", e.handleLogStream)
+	mux.HandleFunc("GET /api/update-check", e.handleUpdateCheck)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "接口不存在"})
 	})
@@ -55,18 +58,29 @@ func isLocalAdminOrigin(r *http.Request) bool {
 }
 
 func (e *Engine) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	projects := e.projectStatuses()
+	firstURL := ""
+	if len(projects) > 0 {
+		firstURL = projects[0].MockURL
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":      "ok",
 		"version":     e.version,
-		"mock_url":    e.mockURL,
-		"admin_url":   e.adminURL,
+		"mock_url":    firstURL,
+		"admin_url":   e.AdminURL(),
 		"config_path": e.cfgPath,
 		"started_at":  e.started,
+		"projects":    projects,
 	})
 }
 
 func (e *Engine) handleGetConfig(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, e.state.Load().cfg)
+}
+
+func (e *Engine) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
+	force := r.URL.Query().Get("force") == "1"
+	writeJSON(w, http.StatusOK, e.updates.Check(r.Context(), force))
 }
 
 func (e *Engine) handlePutConfig(w http.ResponseWriter, r *http.Request) {
@@ -76,27 +90,77 @@ func (e *Engine) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "解析配置 JSON 失败: " + err.Error()})
 		return
 	}
-	warnings, err := e.UpdateConfig(&next, true)
+	result, err := e.UpdateConfig(&next, true)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"config":   next,
-		"warnings": warnings,
+		"config":        next,
+		"warnings":      result.Warnings,
+		"admin_url":     result.AdminURL,
+		"admin_changed": result.AdminChanged,
 	})
+	result.ActivateAdminSwitch()
 }
 
 func (e *Engine) handleReload(w http.ResponseWriter, _ *http.Request) {
-	warnings, err := e.ReloadFromFile()
+	result, err := e.ReloadFromFile()
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"config":   e.state.Load().cfg,
-		"warnings": warnings,
+		"config":        e.state.Load().cfg,
+		"warnings":      result.Warnings,
+		"admin_url":     result.AdminURL,
+		"admin_changed": result.AdminChanged,
 	})
+	result.ActivateAdminSwitch()
+}
+
+func (e *Engine) handleImportConfig(w http.ResponseWriter, r *http.Request) {
+	data, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "读取导入内容失败: " + err.Error()})
+		return
+	}
+	cfg, err := config.Parse(data)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	result, err := e.UpdateConfig(cfg, true)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"config":        cfg,
+		"warnings":      result.Warnings,
+		"admin_url":     result.AdminURL,
+		"admin_changed": result.AdminChanged,
+	})
+	result.ActivateAdminSwitch()
+}
+
+func (e *Engine) handleExportConfig(w http.ResponseWriter, r *http.Request) {
+	var cfg config.Config
+	decoder := json.NewDecoder(io.LimitReader(r.Body, 4<<20))
+	if err := decoder.Decode(&cfg); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "解析配置 JSON 失败: " + err.Error()})
+		return
+	}
+	config.Normalize(&cfg)
+	data, err := config.Marshal(&cfg)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "导出配置失败: " + err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="protomock.yaml"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }
 
 func (e *Engine) handleLogs(w http.ResponseWriter, _ *http.Request) {

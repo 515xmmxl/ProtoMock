@@ -1,17 +1,21 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { api } from './api'
-import type { Config, Health } from './types'
+import type { SaveConfigResult } from './api'
+import { copyText, projectBaseURL } from './utils'
+import type { Config, Health, Project, UpdateInfo } from './types'
 import RoutesPanel from './components/RoutesPanel.vue'
 import LogsPanel from './components/LogsPanel.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
+import HelpPanel from './components/HelpPanel.vue'
 
-type Tab = 'routes' | 'logs' | 'settings'
+type Tab = 'routes' | 'logs' | 'settings' | 'help'
 
 const tabs: { key: Tab; label: string; icon: string }[] = [
   { key: 'routes', label: '模拟路由', icon: '⇄' },
   { key: 'logs', label: '请求日志', icon: '▤' },
   { key: 'settings', label: '服务设置', icon: '⚙' },
+  { key: 'help', label: '使用说明', icon: '?' },
 ]
 
 const activeTab = ref<Tab>('routes')
@@ -21,8 +25,95 @@ const health = ref<Health | null>(null)
 const loading = ref(true)
 const loadError = ref('')
 const saving = ref(false)
+const currentProjectId = ref('')
 const toast = ref<{ kind: 'ok' | 'error'; text: string } | null>(null)
 let toastTimer: number | undefined
+
+const DISMISSED_UPDATE_KEY = 'protomock:dismissed-update'
+const updateInfo = ref<UpdateInfo | null>(null)
+const checkingUpdate = ref(false)
+const dismissedUpdate = ref(readDismissedUpdate())
+
+function readDismissedUpdate(): string {
+  try {
+    return window.localStorage.getItem(DISMISSED_UPDATE_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+const showUpdateBanner = computed(() => {
+  const info = updateInfo.value
+  return Boolean(info?.has_update && info.latest && info.latest !== dismissedUpdate.value)
+})
+
+function dismissUpdate() {
+  const latest = updateInfo.value?.latest
+  if (!latest) return
+  dismissedUpdate.value = latest
+  try {
+    window.localStorage.setItem(DISMISSED_UPDATE_KEY, latest)
+  } catch {
+    // 本地存储不可用时仅在当前页面忽略
+  }
+}
+
+function isReleaseVersion(version: string): boolean {
+  return /^v?\d+\.\d+\.\d+/.test(version.trim())
+}
+
+async function checkUpdate(manual = false) {
+  if (checkingUpdate.value) return
+  checkingUpdate.value = true
+  try {
+    const info = await api.checkUpdate(manual)
+    updateInfo.value = info
+    if (info.has_update && info.latest) {
+      if (manual) {
+        dismissedUpdate.value = ''
+        try {
+          window.localStorage.removeItem(DISMISSED_UPDATE_KEY)
+        } catch {
+          // 忽略本地存储异常
+        }
+        notify('ok', `发现新版本 v${info.latest}`)
+      }
+      return
+    }
+    if (!manual) return
+    if (info.error) {
+      notify('error', info.error)
+    } else if (!isReleaseVersion(info.current)) {
+      notify('ok', '当前为开发版本，跳过更新检查')
+    } else {
+      notify('ok', '当前已是最新版本')
+    }
+  } catch (err) {
+    if (manual) {
+      notify('error', err instanceof Error ? err.message : String(err))
+    }
+  } finally {
+    checkingUpdate.value = false
+  }
+}
+
+const currentProject = computed<Project | undefined>(() => {
+  const projects = config.value?.projects ?? []
+  return projects.find((project) => project.id === currentProjectId.value) ?? projects[0]
+})
+
+const currentMockURL = computed(() => (currentProject.value ? projectBaseURL(currentProject.value) : ''))
+
+watch(
+  () => config.value?.projects.map((project) => project.id).join(','),
+  () => {
+    const projects = config.value?.projects ?? []
+    if (!projects.some((project) => project.id === currentProjectId.value)) {
+      currentProjectId.value = projects[0]?.id ?? ''
+    }
+  },
+  { immediate: true },
+)
 
 function notify(kind: 'ok' | 'error', text: string) {
   toast.value = { kind, text }
@@ -30,6 +121,14 @@ function notify(kind: 'ok' | 'error', text: string) {
   toastTimer = window.setTimeout(() => {
     toast.value = null
   }, 4500)
+}
+
+async function refreshHealth() {
+  try {
+    health.value = await api.health()
+  } catch {
+    // 管理台切换地址瞬间可能短暂不可用，页面会跳转到新地址或由下一次刷新恢复
+  }
 }
 
 async function load() {
@@ -46,17 +145,35 @@ async function load() {
   }
 }
 
+function applyConfigResult(result: SaveConfigResult, okText: string) {
+  config.value = result.config
+  const warnings = Array.isArray(result.warnings) ? result.warnings : []
+  const adminURL = result.admin_url || ''
+  if (result.admin_changed && adminURL) {
+    refreshHealth()
+    const target = adminURL.replace(/\/$/, '')
+    if (target !== window.location.origin) {
+      notify('ok', `${okText}，管理台地址已变更为 ${target}，即将跳转...`)
+      window.setTimeout(() => {
+        window.location.assign(target)
+      }, 1200)
+      return
+    }
+  }
+  if (warnings.length > 0) {
+    notify('ok', `${okText}：${warnings.join('；')}`)
+  } else {
+    notify('ok', okText)
+  }
+  refreshHealth()
+}
+
 async function saveConfig() {
   if (!config.value || saving.value) return
   saving.value = true
   try {
     const result = await api.saveConfig(config.value)
-    config.value = result.config
-    if (result.warnings.length > 0) {
-      notify('ok', '配置已保存：' + result.warnings.join('；'))
-    } else {
-      notify('ok', '配置已保存并立即生效')
-    }
+    applyConfigResult(result, '配置已保存并立即生效')
   } catch (err) {
     notify('error', err instanceof Error ? err.message : String(err))
   } finally {
@@ -65,30 +182,62 @@ async function saveConfig() {
 }
 
 async function reloadFromFile() {
+  if (!window.confirm('将从磁盘重新读取配置文件并应用，当前未保存的修改会被丢弃，确定继续吗？')) return
   try {
     const result = await api.reload()
-    config.value = result.config
-    if (result.warnings.length > 0) {
-      notify('ok', '已从配置文件重新加载：' + result.warnings.join('；'))
-    } else {
-      notify('ok', '已从配置文件重新加载')
-    }
+    applyConfigResult(result, '已从配置文件重新加载并生效')
   } catch (err) {
     notify('error', err instanceof Error ? err.message : String(err))
   }
 }
 
-async function copyMockURL() {
-  if (!health.value) return
+async function exportConfig() {
+  if (!config.value || saving.value) return
   try {
-    await navigator.clipboard.writeText(health.value.mock_url)
+    const text = await api.exportConfig(config.value)
+    const blob = new Blob([text], { type: 'application/yaml;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'protomock.yaml'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+    notify('ok', '配置已导出为 protomock.yaml')
+  } catch (err) {
+    notify('error', err instanceof Error ? err.message : String(err))
+  }
+}
+
+async function importConfig(file: File) {
+  if (saving.value) return
+  if (!window.confirm(`导入配置「${file.name}」将替换当前全部项目与路由并立即生效，确定继续吗？`)) return
+  saving.value = true
+  try {
+    const text = await file.text()
+    const result = await api.importConfig(text)
+    applyConfigResult(result, '配置已导入并立即生效')
+  } catch (err) {
+    notify('error', err instanceof Error ? err.message : String(err))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function copyCurrentMockURL() {
+  if (!currentMockURL.value) return
+  if (await copyText(currentMockURL.value)) {
     notify('ok', '已复制模拟服务地址')
-  } catch {
+  } else {
     notify('error', '复制失败，请手动复制')
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  checkUpdate(false)
+})
 </script>
 
 <template>
@@ -119,6 +268,15 @@ onMounted(load)
         <span class="status-dot" :class="{ online: health !== null }"></span>
         <span v-if="health">v{{ health.version }}</span>
         <span v-else>连接中...</span>
+        <button
+          class="update-check-btn"
+          type="button"
+          :disabled="checkingUpdate"
+          title="检查 GitHub 最新版本"
+          @click="checkUpdate(true)"
+        >
+          {{ checkingUpdate ? '检查中' : '检查更新' }}
+        </button>
       </div>
     </aside>
 
@@ -128,12 +286,45 @@ onMounted(load)
           <h1>{{ activeLabel }}</h1>
           <span class="muted">Postman / curl / 浏览器可直接调用</span>
         </div>
-        <button v-if="health" class="url-chip" type="button" title="点击复制模拟服务地址" @click="copyMockURL">
-          <span class="url-chip-label">模拟地址</span>
-          <code>{{ health.mock_url }}</code>
+        <button
+          v-if="currentProject"
+          class="url-chip"
+          type="button"
+          title="点击复制当前项目的模拟地址"
+          @click="copyCurrentMockURL"
+        >
+          <span class="url-chip-label">{{ currentProject.name || '未命名项目' }} 模拟地址</span>
+          <code>{{ currentMockURL }}</code>
           <span class="url-chip-copy">复制</span>
         </button>
       </header>
+
+      <div v-if="showUpdateBanner && updateInfo" class="update-banner">
+        <div class="update-banner-text">
+          发现新版本 <strong>v{{ updateInfo.latest }}</strong>
+          <span class="muted">（当前 v{{ updateInfo.current }}）</span>
+        </div>
+        <div class="update-banner-actions">
+          <a
+            class="btn primary small"
+            :href="updateInfo.download_url || updateInfo.release_url"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {{ updateInfo.download_url && updateInfo.download_url !== updateInfo.release_url ? '下载更新' : '查看新版本' }}
+          </a>
+          <a
+            v-if="updateInfo.release_url && updateInfo.download_url && updateInfo.download_url !== updateInfo.release_url"
+            class="btn ghost small"
+            :href="updateInfo.release_url"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            更新说明
+          </a>
+          <button class="btn ghost small" type="button" @click="dismissUpdate">忽略此版本</button>
+        </div>
+      </div>
 
       <div v-if="loading" class="center-state card">正在连接 ProtoMock 管理台...</div>
       <div v-else-if="loadError" class="center-state error-box">
@@ -144,8 +335,8 @@ onMounted(load)
       <template v-else-if="config">
         <RoutesPanel
           v-show="activeTab === 'routes'"
+          v-model:project-id="currentProjectId"
           :config="config"
-          :health="health"
           :saving="saving"
           @save="saveConfig"
         />
@@ -157,7 +348,10 @@ onMounted(load)
           :saving="saving"
           @save="saveConfig"
           @reload="reloadFromFile"
+          @import-config="importConfig"
+          @export-config="exportConfig"
         />
+        <HelpPanel v-show="activeTab === 'help'" />
       </template>
     </main>
 

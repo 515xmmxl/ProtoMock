@@ -31,9 +31,16 @@ type logResult struct {
 	Message         string
 }
 
-func (e *Engine) handleMock(w http.ResponseWriter, r *http.Request) {
+func (e *Engine) handleMock(w http.ResponseWriter, r *http.Request, projectID string) {
 	start := time.Now()
 	st := e.state.Load()
+	project := st.projects[projectID]
+	if project == nil {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"项目不存在或尚未就绪"}`))
+		return
+	}
 
 	bodyBytes, _ := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
 	if len(bodyBytes) > maxBodyBytes {
@@ -41,11 +48,11 @@ func (e *Engine) handleMock(w http.ResponseWriter, r *http.Request) {
 	}
 	body := string(bodyBytes)
 
-	if st.cors {
+	if project.cors {
 		addCORSHeaders(w, r)
 		if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
 			w.WriteHeader(http.StatusNoContent)
-			e.recordLog(r, body, logResult{
+			e.recordLog(project, r, body, logResult{
 				Protocol:  config.ProtocolHTTP,
 				Method:    r.Method,
 				Status:    http.StatusNoContent,
@@ -61,7 +68,7 @@ func (e *Engine) handleMock(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if isWebSocketUpgrade(r) {
-		for _, cr := range st.routes {
+		for _, cr := range project.routes {
 			if cr.route.Protocol != config.ProtocolWebSocket {
 				continue
 			}
@@ -69,14 +76,14 @@ func (e *Engine) handleMock(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				continue
 			}
-			e.handleWebSocket(w, r, cr, params, body, start)
+			e.handleWebSocket(w, r, project, cr, params, body, start)
 			return
 		}
-		e.writeNotFound(w, r, body, start)
+		e.writeNotFound(w, r, project, body, start)
 		return
 	}
 
-	for _, cr := range st.routes {
+	for _, cr := range project.routes {
 		if cr.route.Protocol == config.ProtocolWebSocket {
 			continue
 		}
@@ -85,16 +92,16 @@ func (e *Engine) handleMock(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if cr.route.Protocol == config.ProtocolSSE {
-			e.handleSSE(w, r, cr, params, body, start)
+			e.handleSSE(w, r, project, cr, params, body, start)
 			return
 		}
-		e.handleHTTP(w, r, cr, params, body, start)
+		e.handleHTTP(w, r, project, cr, params, body, start)
 		return
 	}
-	e.writeNotFound(w, r, body, start)
+	e.writeNotFound(w, r, project, body, start)
 }
 
-func (e *Engine) handleHTTP(w http.ResponseWriter, r *http.Request, cr *compiledRoute, params map[string]string, body string, start time.Time) {
+func (e *Engine) handleHTTP(w http.ResponseWriter, r *http.Request, project *compiledProject, cr *compiledRoute, params map[string]string, body string, start time.Time) {
 	resp := cr.route.Response
 	if resp.DelayMs > 0 && !sleepWithContext(r.Context(), e.ctx, time.Duration(resp.DelayMs)*time.Millisecond) {
 		return
@@ -103,14 +110,14 @@ func (e *Engine) handleHTTP(w http.ResponseWriter, r *http.Request, cr *compiled
 	data := buildTemplateData(r, params, body, "", 0)
 	renderedBody, err := tmpl.Render(resp.Body, data)
 	if err != nil {
-		e.writeRenderError(w, r, cr, body, start, err)
+		e.writeRenderError(w, r, project, cr, body, start, err)
 		return
 	}
 	headers := make(map[string]string, len(resp.Headers))
 	for key, value := range resp.Headers {
 		renderedValue, renderErr := tmpl.Render(value, data)
 		if renderErr != nil {
-			e.writeRenderError(w, r, cr, body, start, renderErr)
+			e.writeRenderError(w, r, project, cr, body, start, renderErr)
 			return
 		}
 		headers[key] = renderedValue
@@ -122,7 +129,7 @@ func (e *Engine) handleHTTP(w http.ResponseWriter, r *http.Request, cr *compiled
 	w.WriteHeader(resp.Status)
 	_, _ = w.Write([]byte(renderedBody))
 
-	e.recordLog(r, body, logResult{
+	e.recordLog(project, r, body, logResult{
 		Protocol:        config.ProtocolHTTP,
 		Method:          r.Method,
 		Status:          resp.Status,
@@ -134,7 +141,7 @@ func (e *Engine) handleHTTP(w http.ResponseWriter, r *http.Request, cr *compiled
 	})
 }
 
-func (e *Engine) writeNotFound(w http.ResponseWriter, r *http.Request, body string, start time.Time) {
+func (e *Engine) writeNotFound(w http.ResponseWriter, r *http.Request, project *compiledProject, body string, start time.Time) {
 	payload, _ := json.Marshal(map[string]string{
 		"error":  "未匹配到模拟路由",
 		"method": r.Method,
@@ -143,7 +150,7 @@ func (e *Engine) writeNotFound(w http.ResponseWriter, r *http.Request, body stri
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusNotFound)
 	_, _ = w.Write(payload)
-	e.recordLog(r, body, logResult{
+	e.recordLog(project, r, body, logResult{
 		Protocol:        config.ProtocolHTTP,
 		Method:          r.Method,
 		Status:          http.StatusNotFound,
@@ -153,13 +160,13 @@ func (e *Engine) writeNotFound(w http.ResponseWriter, r *http.Request, body stri
 	})
 }
 
-func (e *Engine) writeRenderError(w http.ResponseWriter, r *http.Request, cr *compiledRoute, body string, start time.Time, err error) {
+func (e *Engine) writeRenderError(w http.ResponseWriter, r *http.Request, project *compiledProject, cr *compiledRoute, body string, start time.Time, err error) {
 	payload, _ := json.Marshal(map[string]string{"error": "模板渲染失败: " + err.Error()})
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusInternalServerError)
 	_, _ = w.Write(payload)
 	slog.Warn("模板渲染失败", "route", cr.route.Name, "path", r.URL.Path, "err", err)
-	e.recordLog(r, body, logResult{
+	e.recordLog(project, r, body, logResult{
 		Protocol:        config.ProtocolHTTP,
 		Method:          r.Method,
 		Status:          http.StatusInternalServerError,
@@ -171,7 +178,7 @@ func (e *Engine) writeRenderError(w http.ResponseWriter, r *http.Request, cr *co
 	})
 }
 
-func (e *Engine) recordLog(r *http.Request, requestBody string, result logResult) {
+func (e *Engine) recordLog(project *compiledProject, r *http.Request, requestBody string, result logResult) {
 	protocol := result.Protocol
 	if protocol == "" {
 		protocol = config.ProtocolHTTP
@@ -196,10 +203,14 @@ func (e *Engine) recordLog(r *http.Request, requestBody string, result logResult
 		Event:           result.Event,
 		Message:         truncateText(result.Message, maxLogBodyBytes),
 	}
+	if project != nil {
+		entry.ProjectID = project.id
+		entry.ProjectName = project.name
+	}
 	e.logs.Add(entry)
 }
 
-func (e *Engine) recordWSLog(cr *compiledRoute, r *http.Request, event, message string, status int) {
+func (e *Engine) recordWSLog(project *compiledProject, cr *compiledRoute, r *http.Request, event, message string, status int) {
 	entry := LogEntry{
 		Protocol:    config.ProtocolWebSocket,
 		Method:      "WS",
@@ -213,13 +224,17 @@ func (e *Engine) recordWSLog(cr *compiledRoute, r *http.Request, event, message 
 		Message:     truncateText(message, maxLogBodyBytes),
 		RequestBody: "",
 	}
+	if project != nil {
+		entry.ProjectID = project.id
+		entry.ProjectName = project.name
+	}
 	if event == "connect" {
 		entry.RequestHeaders = flattenHeaders(r.Header)
 	}
 	e.logs.Add(entry)
 }
 
-func (e *Engine) handleSSE(w http.ResponseWriter, r *http.Request, cr *compiledRoute, params map[string]string, body string, start time.Time) {
+func (e *Engine) handleSSE(w http.ResponseWriter, r *http.Request, project *compiledProject, cr *compiledRoute, params map[string]string, body string, start time.Time) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "当前响应不支持流式推送", http.StatusInternalServerError)
@@ -273,7 +288,7 @@ func (e *Engine) handleSSE(w http.ResponseWriter, r *http.Request, cr *compiledR
 		}
 	}
 
-	e.recordLog(r, body, logResult{
+	e.recordLog(project, r, body, logResult{
 		Protocol:        config.ProtocolSSE,
 		Method:          r.Method,
 		Status:          http.StatusOK,

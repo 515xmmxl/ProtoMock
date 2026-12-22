@@ -7,9 +7,10 @@
 - **HTTP / HTTPS**：方法、路径参数 `{id}`、查询参数/请求头/请求体包含匹配、状态码、响应头、延迟、多路由顺序匹配、CORS 预检
 - **WebSocket / WSS**：连接后主动推送、收到消息按规则回复（精确匹配或 `*` 通配）、原样回显、延迟
 - **SSE**：配置事件名、数据、推送间隔与次数，自动 flush 流式输出
+- **项目管理**：一个 ProtoMock 进程可同时运行多个项目，每个项目独立配置监听地址、端口、CORS 与 TLS，路由支持启用/停用；首次启动默认包含“演示项目”及 4 条示例路由
 - **响应模板**：`{{path "id"}}`、`{{query "k"}}`、`{{header "X-Token"}}`、`{{body}}`、`{{uuid}}`、`{{now "15:04:05"}}`、`{{randomInt 1 100}}`、`{{randomString 8}}` 等
-- **Web 管理台**：可视化编辑路由、查看实时 HTTP/SSE/WebSocket 日志、保存后热生效
-- **配置即代码**：YAML 项目文件可提交 Git；管理台保存自动写回；未配置证书时自动生成自签 HTTPS/WSS 证书
+- **Web 管理台**：可视化切换项目与编辑路由、查看实时 HTTP/SSE/WebSocket 日志；保存后立即热生效（含端口与 TLS 变更，无需重启）；内置中文使用说明与新版本检查提示
+- **配置即代码**：YAML 项目文件可提交 Git；管理台保存自动写回；旧版 v1 配置自动迁移为项目制 v2；未配置证书时自动生成自签 HTTPS/WSS 证书
 - **开箱即用**：单二进制无运行时依赖，支持 Windows / macOS / Linux 与 Docker
 
 ## 快速开始
@@ -26,7 +27,7 @@
 | Linux | `ProtoMock_x.y.z_linux_x86_64.tar.gz` / `linux_arm64.tar.gz`、`protomock_*.deb` | 解压运行或 `dpkg -i` 安装 |
 | Docker | `ghcr.io/515xmmxl/protomock:latest` | 多架构（amd64 / arm64）镜像 |
 
-Windows 安装包或绿色版启动后会读取本地配置（不存在时自动在用户配置目录生成示例配置），并在默认浏览器打开管理台；模拟服务默认监听 `127.0.0.1:3000`，管理台默认 `127.0.0.1:3100`。
+Windows 安装包或绿色版启动后会读取本地配置（不存在时自动在用户配置目录生成示例配置），并在默认浏览器打开管理台；模拟服务默认监听 `127.0.0.1:3000`，管理台默认 `127.0.0.1:3100`。首次启动默认创建“演示项目”，内置 4 条示例路由（HTTP、路径参数、SSE、WebSocket）。
 
 ### 命令行
 
@@ -39,6 +40,8 @@ protomock version
 ```
 
 配置文件查找顺序：`--config` 指定路径 → 当前目录 `protomock.yaml` → 用户配置目录 `ProtoMock/protomock.yaml`（如 Windows 的 `%APPDATA%\ProtoMock\protomock.yaml`）。指定路径不存在时自动生成示例配置，便于快速启动。
+
+命令行参数覆盖规则：`--host` 同时覆盖管理台与所有项目的监听地址；`--mock-port` 覆盖首个项目的模拟端口；`--admin-port` 覆盖管理台端口。
 
 ### 用 Postman / curl 调通
 
@@ -82,80 +85,88 @@ docker run --rm -p 3000:3000 -p 3100:3100 \
 
 ## 配置说明
 
-完整示例见 [examples/protomock.yaml](examples/protomock.yaml)，管理台的“服务设置”与“模拟路由”页面保存后会写回同一份文件。
+完整示例见 [examples/protomock.yaml](examples/protomock.yaml)，管理台的“模拟路由”（含项目设置）与“服务设置”页面保存后会写回同一份文件。旧版 `version: 1` 配置（顶层 `server` / `routes`）会在启动或重新加载时自动迁移为项目制 `version: 2`，下次保存时写回 v2 格式。
 
 ```yaml
-version: 1
+version: 2
 
-server:
-  host: 127.0.0.1        # 监听地址；共享给局域网改为 0.0.0.0
-  mock_port: 3000        # 模拟服务端口
+admin:
+  host: 127.0.0.1        # 管理台监听地址
   admin_port: 3100       # 管理台端口
-  cors: true             # 自动处理 OPTIONS 预检并附加 CORS 响应头
-  tls:
-    enabled: false       # 启用后模拟服务为 HTTPS / WSS
-    cert_file: ""        # 留空时自动生成自签证书
-    key_file: ""
 
-routes:
-  - id: user-detail
-    name: 用户详情
-    protocol: http       # http | sse | websocket
-    method: GET          # HTTP 方法，* 表示任意方法；SSE 仅支持 GET
-    path: /api/users/{id}
-    match:               # 可选匹配条件，全部满足才命中
-      query:
-        verbose: "1"
-      headers:
-        X-Token: abc
-      body_contains: '"name"'
-    response:
-      status: 200
-      headers:
-        Content-Type: application/json; charset=utf-8
-      delay_ms: 0
-      body: |
-        {"id":"{{path "id"}}","name":"{{randomString 6}}"}
-
-  - id: sse-events
-    name: 事件流
-    protocol: sse
-    method: GET
-    path: /api/events
-    sse:
-      events:
-        - id: "1"                        # 可选，支持模板
-          event: message
-          data: '{"seq": {{seq}}}'       # {{seq}} 为事件序号（从 1 开始）
-          interval_ms: 1000              # 与下一条事件之间的间隔
-          count: 5                       # 发送次数，默认 1
-
-  - id: ws-echo
-    name: WebSocket 服务
-    protocol: websocket
-    path: /ws
-    websocket:
-      on_connect:                        # 连接建立后主动推送
-        - delay_ms: 0
-          send: '{"type":"welcome"}'
-      on_message:                        # 收到消息后按顺序匹配，仅应用第一条
-        - match: ping                    # 精确匹配文本，* 表示任意消息
+projects:
+  - id: demo             # 项目唯一 ID
+    name: 演示项目
+    host: 127.0.0.1      # 项目模拟监听地址；共享给局域网改为 0.0.0.0
+    mock_port: 3000      # 项目模拟端口；不同项目之间不能冲突
+    cors: true           # 自动处理 OPTIONS 预检并附加 CORS 响应头
+    tls:
+      enabled: false     # 启用后该项目的模拟服务为 HTTPS / WSS
+      cert_file: ""      # 留空时自动生成自签证书
+      key_file: ""
+    routes:
+      - id: user-detail
+        name: 用户详情
+        protocol: http       # http | sse | websocket
+        method: GET          # HTTP 方法，* 表示任意方法；SSE 仅支持 GET
+        path: /api/users/{id}
+        disabled: false      # 设为 true 可停用该路由：保留配置但不参与匹配
+        match:               # 可选匹配条件，全部满足才命中
+          query:
+            verbose: "1"
+          headers:
+            X-Token: abc
+          body_contains: '"name"'
+        response:
+          status: 200
+          headers:
+            Content-Type: application/json; charset=utf-8
           delay_ms: 0
-          send: '{"type":"pong","echo":"{{message}}"}'
-          echo: false                    # true 时把原消息回显给客户端
-        - match: "*"
-          echo: true
+          body: |
+            {"id":"{{path "id"}}","name":"{{randomString 6}}"}
+
+      - id: sse-events
+        name: 事件流
+        protocol: sse
+        method: GET
+        path: /api/events
+        sse:
+          events:
+            - id: "1"                        # 可选，支持模板
+              event: message
+              data: '{"seq": {{seq}}}'       # {{seq}} 为事件序号（从 1 开始）
+              interval_ms: 1000              # 与下一条事件之间的间隔
+              count: 5                       # 发送次数，默认 1
+
+      - id: ws-echo
+        name: WebSocket 服务
+        protocol: websocket
+        path: /ws
+        websocket:
+          on_connect:                        # 连接建立后主动推送
+            - delay_ms: 0
+              send: '{"type":"welcome"}'
+          on_message:                        # 收到消息后按顺序匹配，仅应用第一条
+            - match: ping                    # 精确匹配文本，* 表示任意消息
+              delay_ms: 0
+              send: '{"type":"pong","echo":"{{message}}"}'
+              echo: false                    # true 时把原消息回显给客户端
+            - match: "*"
+              echo: true
 ```
+
+一个进程可以配置多个项目：每个项目各自监听独立的 `host:mock_port` 并拥有自己的路由列表，互不影响。管理台“服务设置 → 配置导入 / 导出”可导出当前配置为 YAML 分享给同事或另一台电脑，对方导入后立即生效。
 
 ### 字段与行为
 
-- **路由匹配顺序**：按配置顺序依次匹配协议、方法、路径、`match` 条件，第一条命中生效；未命中返回 `404 {"error":"未匹配到模拟路由",...}`。
+- **项目与监听**：每个项目独立监听 `host:mock_port`；项目之间以及与管理台之间不能使用冲突的监听地址与端口（同端口且同 host，或任一方为 `0.0.0.0` / `::` 视为冲突）。
+- **路由匹配顺序**：按配置顺序依次匹配协议、方法、路径、`match` 条件，第一条命中生效；`disabled: true` 的路由保留配置但不参与匹配；未命中返回 `404 {"error":"未匹配到模拟路由",...}`。
 - **路径参数**：`/api/users/{id}` 中的 `{id}` 匹配单个路径段，可在模板中用 `{{path "id"}}` 取值。
 - **响应头模板**：响应头的值同样支持模板变量；响应体非空且未设置 `Content-Type` 时默认 `application/json; charset=utf-8`。
 - **SSE**：`count` 缺省为 1，`interval_ms` 缺省为 0（立即发送下一条）；事件 `data`、`event`、`id` 均支持模板。
 - **WebSocket**：未配置 `on_message` 时默认原样回显任意消息；`on_message` 中每条规则必须提供 `send` 或 `echo`；只应用第一条命中的规则。
-- **配置文件**：管理台修改“监听地址 / 端口 / TLS”会保存并在重启后生效；修改路由、匹配条件与 CORS 立即热生效。“从文件重新加载”可重新读取磁盘上的 YAML。
-- **HTTPS / WSS**：`tls.enabled: true` 且未提供证书时，每次启动生成自签证书（含 `localhost`、`127.0.0.1`），客户端需忽略证书校验；正式环境建议配置 `cert_file` / `key_file`。
+- **保存与热生效**：管理台修改路由、匹配条件、启停状态、CORS、项目监听地址/端口或 TLS 后保存立即生效并写回 YAML（含监听器热重绑与失败回滚），无需重启进程；管理台自身的监听地址/端口变更也会自动切换并提示页面跳转。“从文件重新加载”会丢弃未保存修改，重新读取磁盘上的 YAML 并应用。
+- **HTTPS / WSS**：按项目启用 `tls.enabled: true` 且未提供证书时，启动或保存时生成自签证书（含 `localhost`、`127.0.0.1`），客户端需忽略证书校验；正式环境建议配置 `cert_file` / `key_file`。
 
 ### 模板变量
 
@@ -178,23 +189,35 @@ routes:
 
 启动后访问 `http://127.0.0.1:3100`：
 
-- **模拟路由**：左侧路由列表，右侧按协议编辑名称、方法、路径、匹配条件、HTTP 响应 / SSE 事件 / WebSocket 规则，顶部一键保存并热生效
-- **请求日志**：实时展示 HTTP、SSE、WebSocket 记录，支持按协议筛选、关键词搜索、点击展开请求头/请求体/响应详情，最多保留最近 500 条
-- **服务设置**：修改监听地址、端口、CORS、TLS，查看运行信息与快速验证命令
+- **模拟路由**：左侧切换/新建项目并可进入“项目设置”（名称、监听地址、端口、CORS、TLS）；项目中新增路由后可用开关启用/停用。右侧按协议编辑名称、方法、路径、匹配条件、HTTP 响应 / SSE 事件 / WebSocket 规则；模拟地址支持一键复制；顶部一键保存并立即生效
+- **请求日志**：实时展示 HTTP、SSE、WebSocket 记录（含所属项目），支持按协议筛选、关键词搜索、点击展开请求头/请求体/响应详情，最多保留最近 500 条
+- **服务设置**：修改管理台监听地址与端口（保存后自动切换），查看版本、管理台地址、配置文件、各项目模拟地址与快速验证命令，支持从文件重新加载以及配置导入 / 导出（YAML）
+- **使用说明**：内置中文快速上手、项目与路由、模板变量、配置文件示例与常见问题
+- **更新检查**：打开管理台时自动查询 GitHub Releases 最新稳定版本，发现新版本在页面顶部提示下载与更新说明；左下角可手动“检查更新”
 
 管理接口（供脚本或调试使用）：
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/api/health` | 运行状态、版本、模拟/管理台地址、配置文件路径 |
+| `GET` | `/api/health` | 运行状态、版本、管理台地址、配置文件路径、各项目模拟地址（`projects`） |
 | `GET` | `/api/config` | 读取当前配置 |
-| `PUT` | `/api/config` | 保存并应用配置（JSON，写回 YAML；返回 `warnings`） |
-| `POST` | `/api/reload` | 从配置文件重新加载 |
-| `GET` | `/api/logs` | 最近 500 条日志（新的在前） |
+| `PUT` | `/api/config` | 保存并应用配置（JSON，写回 YAML；返回 `warnings`、`admin_url`、`admin_changed`） |
+| `POST` | `/api/config/import` | 导入 YAML 配置文本并立即应用（兼容旧版 v1 自动迁移） |
+| `POST` | `/api/config/export` | 将提交的配置 JSON 导出为 YAML 文本 |
+| `POST` | `/api/reload` | 从配置文件重新加载并应用 |
+| `GET` | `/api/logs` | 最近 500 条日志（新的在前，含 `project_id` / `project_name`） |
 | `DELETE` | `/api/logs` | 清空日志 |
 | `GET` | `/api/logs/stream` | 日志实时 SSE 流 |
+| `GET` | `/api/update-check` | 检查最新版本（`?force=1` 忽略缓存重新查询） |
 
 管理接口默认监听 `127.0.0.1`，并拒绝非本机 `Origin` 的跨站请求。
+
+### 更新与升级
+
+- 管理台打开时会自动请求 GitHub Releases 最新稳定版本（服务端缓存 6 小时；开发版本 `dev` 跳过检查；离线或接口不可用时静默忽略），发现新版本后在页面顶部提示，并提供下载/更新说明链接；侧边栏左下角“检查更新”可手动刷新。
+- 默认按当前系统与架构从 Release 资产中选择下载地址（Windows 优先选择安装包），未匹配到时回退到 Release 页面。
+- ProtoMock 不会自动下载并静默安装更新。Windows 用户下载新的 `ProtoMock-Setup-x.y.z-win-x64.exe` 后直接运行即可覆盖升级（安装包 `AppId` 不变，配置位于用户配置目录 `%APPDATA%\ProtoMock` 不会丢失）；macOS / Linux / Docker 请按对应产物手动更新。
+- 旧版本程序本身不包含更新检查逻辑，不会主动提示新版本；需要手动安装一次包含更新检查功能的版本，之后的新版本才会在管理台提示。
 
 ## 开发
 

@@ -88,6 +88,11 @@
   opacity: 0.78;
 }
 
+.project-cell {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 .path-cell {
   max-width: 460px;
   overflow: hidden;

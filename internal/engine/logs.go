@@ -12,6 +12,8 @@ type LogEntry struct {
 	ID              int64             `json:"id"`
 	Time            time.Time         `json:"time"`
 	Protocol        string            `json:"protocol"`
+	ProjectID       string            `json:"project_id,omitempty"`
+	ProjectName     string            `json:"project_name,omitempty"`
 	Method          string            `json:"method,omitempty"`
 	Path            string            `json:"path"`
 	Query           string            `json:"query,omitempty"`

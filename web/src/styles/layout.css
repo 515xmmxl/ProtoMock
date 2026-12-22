@@ -98,6 +98,55 @@
   font-size: 12px;
 }
 
+.update-check-btn {
+  margin-left: auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--accent-hover);
+  cursor: pointer;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.update-check-btn:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.update-check-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  border-radius: 10px;
+  background: rgba(52, 211, 153, 0.08);
+  font-size: 13px;
+}
+
+.update-banner strong {
+  color: #a7f3d0;
+}
+
+.update-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.update-banner-actions a {
+  text-decoration: none;
+}
+
 .status-dot {
   width: 8px;
   height: 8px;

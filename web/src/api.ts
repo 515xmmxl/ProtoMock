@@ -1,8 +1,16 @@
-import type { Config, Health, LogEntry } from './types'
+import type { Config, Health, LogEntry, UpdateInfo } from './types'
 
 export interface SaveConfigResult {
   config: Config
   warnings: string[]
+  admin_url?: string
+  admin_changed?: boolean
+}
+
+function errorMessage(data: unknown, status: number): string {
+  return data && typeof data === 'object' && 'error' in data
+    ? String((data as { error: unknown }).error)
+    : `请求失败（HTTP ${status}）`
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -23,13 +31,24 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     }
   }
   if (!response.ok) {
-    const message =
-      data && typeof data === 'object' && 'error' in data
-        ? String((data as { error: unknown }).error)
-        : `请求失败（HTTP ${response.status}）`
-    throw new Error(message)
+    throw new Error(errorMessage(data, response.status))
   }
   return data as T
+}
+
+async function requestText(url: string, init?: RequestInit): Promise<string> {
+  const response = await fetch(url, init)
+  const text = await response.text()
+  if (!response.ok) {
+    let data: unknown = null
+    try {
+      data = text ? JSON.parse(text) : null
+    } catch {
+      data = null
+    }
+    throw new Error(errorMessage(data, response.status))
+  }
+  return text
 }
 
 export const api = {
@@ -44,9 +63,23 @@ export const api = {
     request<SaveConfigResult>('/api/reload', {
       method: 'POST',
     }),
+  importConfig: (text: string) =>
+    request<SaveConfigResult>('/api/config/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/yaml; charset=utf-8' },
+      body: text,
+    }),
+  exportConfig: (config: Config) =>
+    requestText('/api/config/export', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(config),
+    }),
   getLogs: () => request<{ items: LogEntry[] }>('/api/logs'),
   clearLogs: () =>
     request<{ ok: boolean }>('/api/logs', {
       method: 'DELETE',
     }),
+  checkUpdate: (force = false) =>
+    request<UpdateInfo>(force ? '/api/update-check?force=1' : '/api/update-check'),
 }

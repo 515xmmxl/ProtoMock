@@ -14,33 +14,59 @@ import (
 	"time"
 
 	"github.com/515xmmxl/ProtoMock/internal/config"
+	"github.com/515xmmxl/ProtoMock/internal/update"
 )
 
-type runtimeState struct {
-	cfg    *config.Config
+type compiledProject struct {
+	id     string
+	name   string
 	routes []*compiledRoute
 	cors   bool
 }
 
-// Engine 承载模拟服务与管理台两个 HTTP 服务，{mock_port} 负责模拟，{admin_port} 负责配置与日志。
+type runtimeState struct {
+	cfg      *config.Config
+	projects map[string]*compiledProject
+	order    []string
+}
+
+type projectBinding struct {
+	host string
+	port int
+	tls  config.TLSConfig
+}
+
+type projectServer struct {
+	listener net.Listener
+	server   *http.Server
+	url      string
+	binding  projectBinding
+}
+
+// Engine 承载管理台与多个项目的模拟服务监听，每个项目拥有独立的监听地址、端口与 TLS。
 type Engine struct {
 	state   atomic.Pointer[runtimeState]
 	cfgPath string
 	logs    *LogHub
 	version string
 	started time.Time
+	updates *update.Checker
 
 	serverMu sync.Mutex
 	updateMu sync.Mutex
 	ctx      context.Context
 	cancel   context.CancelFunc
 
-	mockServer    *http.Server
-	adminServer   *http.Server
-	mockListener  net.Listener
-	adminListener net.Listener
-	mockURL       string
-	adminURL      string
+	adminServer    *http.Server
+	adminListener  net.Listener
+	adminURL       string
+	projectServers map[string]*projectServer
+}
+
+type projectStatus struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	MockURL string `json:"mock_url"`
 }
 
 func New(cfgPath string, cfg *config.Config, version string) (*Engine, error) {
@@ -51,144 +77,157 @@ func New(cfgPath string, cfg *config.Config, version string) (*Engine, error) {
 	if err := config.Validate(cfg); err != nil {
 		return nil, err
 	}
-	routes, err := compileRoutes(cfg.Routes)
+	st, err := compileRuntime(cfg)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	eng := &Engine{
-		cfgPath: cfgPath,
-		logs:    NewLogHub(),
-		version: version,
-		started: time.Now(),
-		ctx:     ctx,
-		cancel:  cancel,
+		cfgPath:        cfgPath,
+		logs:           NewLogHub(),
+		version:        version,
+		started:        time.Now(),
+		updates:        update.NewChecker(version),
+		ctx:            ctx,
+		cancel:         cancel,
+		projectServers: make(map[string]*projectServer),
 	}
-	eng.state.Store(&runtimeState{cfg: cfg, routes: routes, cors: cfg.Server.CORS})
+	eng.state.Store(st)
 	return eng, nil
 }
 
-// Start 启动模拟服务与管理台监听；管理台始终使用 HTTP，模拟服务可按配置启用 HTTPS/WSS。
+func compileRuntime(cfg *config.Config) (*runtimeState, error) {
+	projects := make(map[string]*compiledProject, len(cfg.Projects))
+	order := make([]string, 0, len(cfg.Projects))
+	for i := range cfg.Projects {
+		project := &cfg.Projects[i]
+		routes, err := compileRoutes(project.Routes)
+		if err != nil {
+			return nil, fmt.Errorf("项目 %q: %w", project.Name, err)
+		}
+		projects[project.ID] = &compiledProject{
+			id:     project.ID,
+			name:   project.Name,
+			routes: routes,
+			cors:   project.CORS,
+		}
+		order = append(order, project.ID)
+	}
+	return &runtimeState{cfg: cfg, projects: projects, order: order}, nil
+}
+
+// Start 启动所有项目的模拟服务监听与管理台监听；任一监听失败时关闭已建监听并返回错误。
 func (e *Engine) Start() error {
 	st := e.state.Load()
 	cfg := st.cfg
 
-	mockAddr := net.JoinHostPort(cfg.Server.Host, strconv.Itoa(cfg.Server.MockPort))
-	mockListener, err := net.Listen("tcp", mockAddr)
-	if err != nil {
-		return fmt.Errorf("监听模拟服务端口失败（%s）: %w", mockAddr, err)
-	}
-	if cfg.Server.TLS.Enabled {
-		tlsConfig, tlsErr := buildTLSConfig(cfg.Server.TLS)
-		if tlsErr != nil {
-			_ = mockListener.Close()
-			return fmt.Errorf("初始化 TLS 失败: %w", tlsErr)
+	servers := make(map[string]*projectServer, len(cfg.Projects))
+	for i := range cfg.Projects {
+		project := &cfg.Projects[i]
+		ps, err := e.newProjectServer(project.ID, project.Name, projectBindingFor(project))
+		if err != nil {
+			for _, created := range servers {
+				_ = created.server.Close()
+			}
+			return err
 		}
-		mockListener = tls.NewListener(mockListener, tlsConfig)
+		servers[project.ID] = ps
 	}
 
-	adminAddr := net.JoinHostPort(cfg.Server.Host, strconv.Itoa(cfg.Server.AdminPort))
+	adminAddr := net.JoinHostPort(cfg.Admin.Host, strconv.Itoa(cfg.Admin.AdminPort))
 	adminListener, err := net.Listen("tcp", adminAddr)
 	if err != nil {
-		_ = mockListener.Close()
+		for _, created := range servers {
+			_ = created.server.Close()
+		}
 		return fmt.Errorf("监听管理台端口失败（%s）: %w", adminAddr, err)
 	}
+	adminServer := &http.Server{Handler: e.adminHandler(), ReadHeaderTimeout: 10 * time.Second}
+	adminURL := buildURL(false, cfg.Admin.Host, adminListener.Addr())
 
 	e.serverMu.Lock()
-	e.mockListener = mockListener
+	e.projectServers = servers
 	e.adminListener = adminListener
-	e.mockURL = buildURL(cfg.Server.TLS.Enabled, cfg.Server.Host, mockListener.Addr())
-	e.adminURL = buildURL(false, cfg.Server.Host, adminListener.Addr())
-	e.mockServer = &http.Server{Handler: http.HandlerFunc(e.handleMock), ReadHeaderTimeout: 10 * time.Second}
-	e.adminServer = &http.Server{Handler: e.adminHandler(), ReadHeaderTimeout: 10 * time.Second}
-	mockServer := e.mockServer
-	adminServer := e.adminServer
+	e.adminURL = adminURL
+	e.adminServer = adminServer
 	e.serverMu.Unlock()
 
-	go func() {
-		if serveErr := mockServer.Serve(mockListener); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) && !errors.Is(serveErr, net.ErrClosed) {
-			slog.Error("模拟服务异常退出", "err", serveErr)
-		}
-	}()
-	go func() {
-		if serveErr := adminServer.Serve(adminListener); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) && !errors.Is(serveErr, net.ErrClosed) {
-			slog.Error("管理台服务异常退出", "err", serveErr)
-		}
-	}()
+	for _, ps := range servers {
+		e.serveProject(ps)
+	}
+	go e.serveAdmin(adminServer, adminListener)
 	return nil
 }
 
-// Stop 取消长连接上下文并优雅关闭两个服务。
+func (e *Engine) newProjectServer(projectID, projectName string, binding projectBinding) (*projectServer, error) {
+	addr := net.JoinHostPort(binding.host, strconv.Itoa(binding.port))
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("监听项目 %q 端口失败（%s）: %w", projectName, addr, err)
+	}
+	if binding.tls.Enabled {
+		tlsConfig, tlsErr := buildTLSConfig(binding.tls)
+		if tlsErr != nil {
+			_ = listener.Close()
+			return nil, fmt.Errorf("项目 %q 初始化 TLS 失败: %w", projectName, tlsErr)
+		}
+		listener = tls.NewListener(listener, tlsConfig)
+	}
+	server := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			e.handleMock(w, r, projectID)
+		}),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	return &projectServer{
+		listener: listener,
+		server:   server,
+		url:      buildURL(binding.tls.Enabled, binding.host, listener.Addr()),
+		binding:  binding,
+	}, nil
+}
+
+func projectBindingFor(project *config.Project) projectBinding {
+	return projectBinding{host: project.Host, port: project.MockPort, tls: project.TLS}
+}
+
+func (e *Engine) serveProject(ps *projectServer) {
+	go func() {
+		if err := ps.server.Serve(ps.listener); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
+			slog.Error("模拟服务异常退出", "url", ps.url, "err", err)
+		}
+	}()
+}
+
+func (e *Engine) serveAdmin(server *http.Server, listener net.Listener) {
+	if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
+		slog.Error("管理台服务异常退出", "err", err)
+	}
+}
+
+// Stop 取消长连接上下文并优雅关闭所有项目服务与管理台。
 func (e *Engine) Stop(ctx context.Context) error {
 	e.cancel()
 	e.serverMu.Lock()
-	defer e.serverMu.Unlock()
+	servers := e.projectServers
+	e.projectServers = make(map[string]*projectServer)
+	admin := e.adminServer
+	e.adminServer = nil
+	e.adminListener = nil
+	e.serverMu.Unlock()
+
 	var errs []error
-	if e.mockServer != nil {
-		if err := e.mockServer.Shutdown(ctx); err != nil {
+	for _, ps := range servers {
+		if err := ps.server.Shutdown(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("关闭模拟服务失败: %w", err))
 		}
 	}
-	if e.adminServer != nil {
-		if err := e.adminServer.Shutdown(ctx); err != nil {
+	if admin != nil {
+		if err := admin.Shutdown(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("关闭管理台失败: %w", err))
 		}
 	}
 	return errors.Join(errs...)
-}
-
-// UpdateConfig 校验并应用新配置；persist 为 true 时同时写回 YAML 文件。
-// 监听地址、端口与 TLS 属于启动期参数，变更只会保存并在重启后生效。
-func (e *Engine) UpdateConfig(next *config.Config, persist bool) ([]string, error) {
-	if next == nil {
-		return nil, errors.New("配置不能为空")
-	}
-	config.Normalize(next)
-	if err := config.Validate(next); err != nil {
-		return nil, err
-	}
-	routes, err := compileRoutes(next.Routes)
-	if err != nil {
-		return nil, err
-	}
-
-	e.updateMu.Lock()
-	defer e.updateMu.Unlock()
-	old := e.state.Load()
-	warnings := bindWarnings(old.cfg.Server, next.Server)
-	if persist && e.cfgPath != "" {
-		if err := config.Save(e.cfgPath, next); err != nil {
-			return nil, fmt.Errorf("保存配置文件失败: %w", err)
-		}
-	}
-	e.state.Store(&runtimeState{cfg: next, routes: routes, cors: next.Server.CORS})
-	return warnings, nil
-}
-
-// ReloadFromFile 从配置文件重新加载并热更新路由与 CORS 规则。
-func (e *Engine) ReloadFromFile() ([]string, error) {
-	if e.cfgPath == "" {
-		return nil, errors.New("当前未关联配置文件")
-	}
-	cfg, err := config.Load(e.cfgPath)
-	if err != nil {
-		return nil, err
-	}
-	return e.UpdateConfig(cfg, false)
-}
-
-func bindWarnings(oldServer, newServer config.ServerConfig) []string {
-	var warnings []string
-	if oldServer.Host != newServer.Host || oldServer.MockPort != newServer.MockPort {
-		warnings = append(warnings, "模拟服务监听地址已保存，重启后生效")
-	}
-	if oldServer.Host != newServer.Host || oldServer.AdminPort != newServer.AdminPort {
-		warnings = append(warnings, "管理台监听地址已保存，重启后生效")
-	}
-	if oldServer.TLS != newServer.TLS {
-		warnings = append(warnings, "TLS 配置已保存，重启后生效")
-	}
-	return warnings
 }
 
 func (e *Engine) StateConfig() *config.Config { return e.state.Load().cfg }
@@ -196,29 +235,78 @@ func (e *Engine) Logs() *LogHub               { return e.logs }
 func (e *Engine) ConfigPath() string          { return e.cfgPath }
 func (e *Engine) Version() string             { return e.version }
 func (e *Engine) StartedAt() time.Time        { return e.started }
-func (e *Engine) MockURL() string             { return e.mockURL }
-func (e *Engine) AdminURL() string            { return e.adminURL }
+
+func (e *Engine) AdminURL() string {
+	e.serverMu.Lock()
+	defer e.serverMu.Unlock()
+	return e.adminURL
+}
+
+// MockURL 返回配置顺序中首个项目的模拟地址，便于单项目场景与旧调用方使用。
+func (e *Engine) MockURL() string {
+	st := e.state.Load()
+	e.serverMu.Lock()
+	defer e.serverMu.Unlock()
+	for _, id := range st.order {
+		if ps, ok := e.projectServers[id]; ok {
+			return ps.url
+		}
+	}
+	return ""
+}
+
+func (e *Engine) ProjectURL(projectID string) string {
+	e.serverMu.Lock()
+	defer e.serverMu.Unlock()
+	if ps, ok := e.projectServers[projectID]; ok {
+		return ps.url
+	}
+	return ""
+}
+
+func (e *Engine) projectStatuses() []projectStatus {
+	st := e.state.Load()
+	e.serverMu.Lock()
+	defer e.serverMu.Unlock()
+	list := make([]projectStatus, 0, len(st.order))
+	for _, id := range st.order {
+		item := projectStatus{ID: id}
+		if project := st.projects[id]; project != nil {
+			item.Name = project.name
+		}
+		if ps, ok := e.projectServers[id]; ok {
+			item.MockURL = ps.url
+		}
+		list = append(list, item)
+	}
+	return list
+}
 
 func buildURL(useTLS bool, configuredHost string, addr net.Addr) string {
-	scheme := "http"
-	if useTLS {
-		scheme = "https"
-	}
 	host, port, err := net.SplitHostPort(addr.String())
 	if err != nil {
 		host = configuredHost
 		port = ""
 	}
+	return buildURLForAddr(useTLS, configuredHost, host, port)
+}
+
+func buildURLForAddr(useTLS bool, configuredHost, addrHost, addrPort string) string {
+	scheme := "http"
+	if useTLS {
+		scheme = "https"
+	}
+	host := addrHost
 	if configuredHost != "" && configuredHost != "0.0.0.0" && configuredHost != "::" && configuredHost != "[::]" {
 		host = configuredHost
 	}
 	if host == "" || host == "0.0.0.0" || host == "::" || host == "[::]" {
 		host = "127.0.0.1"
 	}
-	if port == "" || port == "0" {
+	if addrPort == "" || addrPort == "0" {
 		return scheme + "://" + host
 	}
-	return scheme + "://" + net.JoinHostPort(host, port)
+	return scheme + "://" + net.JoinHostPort(host, addrPort)
 }
 
 func (e *Engine) isStopped(r *http.Request) bool {

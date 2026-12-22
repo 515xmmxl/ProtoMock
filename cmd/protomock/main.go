@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -49,8 +50,8 @@ func newRootCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVarP(&opts.configPath, "config", "c", "", "配置文件路径（默认当前目录 protomock.yaml 或用户配置目录）")
-	cmd.Flags().StringVar(&opts.host, "host", "", "监听地址（覆盖配置文件）")
-	cmd.Flags().IntVar(&opts.mockPort, "mock-port", 0, "模拟服务端口（覆盖配置文件）")
+	cmd.Flags().StringVar(&opts.host, "host", "", "监听地址（覆盖管理台与所有项目的监听地址）")
+	cmd.Flags().IntVar(&opts.mockPort, "mock-port", 0, "模拟服务端口（覆盖首个项目的端口）")
 	cmd.Flags().IntVar(&opts.adminPort, "admin-port", 0, "管理台端口（覆盖配置文件）")
 	cmd.Flags().BoolVar(&opts.open, "open", true, "启动后自动打开浏览器管理台")
 	cmd.AddCommand(newInitCmd(), newVersionCmd())
@@ -101,13 +102,16 @@ func runServe(opts *serveOptions) error {
 		return err
 	}
 	if opts.host != "" {
-		cfg.Server.Host = opts.host
+		cfg.Admin.Host = opts.host
+		for i := range cfg.Projects {
+			cfg.Projects[i].Host = opts.host
+		}
 	}
-	if opts.mockPort != 0 {
-		cfg.Server.MockPort = opts.mockPort
+	if opts.mockPort != 0 && len(cfg.Projects) > 0 {
+		cfg.Projects[0].MockPort = opts.mockPort
 	}
 	if opts.adminPort != 0 {
-		cfg.Server.AdminPort = opts.adminPort
+		cfg.Admin.AdminPort = opts.adminPort
 	}
 	config.Normalize(cfg)
 	if err := config.Validate(cfg); err != nil {
@@ -122,10 +126,19 @@ func runServe(opts *serveOptions) error {
 		return err
 	}
 
-	fmt.Printf("\nProtoMock 已启动\n  模拟服务: %s\n  管理台:   %s\n  配置文件: %s\n按 Ctrl+C 停止\n\n", eng.MockURL(), eng.AdminURL(), cfgPath)
-	slog.Info("ProtoMock 已启动", "version", version.Version, "mock", eng.MockURL(), "admin", eng.AdminURL(), "config", cfgPath)
-	if cfg.Server.TLS.Enabled && cfg.Server.TLS.CertFile == "" {
-		slog.Info("已启用自动生成的自签证书（HTTPS/WSS），客户端需忽略证书校验")
+	var projectLines strings.Builder
+	projectLogs := make([]any, 0, len(cfg.Projects)*2)
+	for _, project := range cfg.Projects {
+		mockURL := eng.ProjectURL(project.ID)
+		fmt.Fprintf(&projectLines, "  项目 %s: %s\n", project.Name, mockURL)
+		projectLogs = append(projectLogs, project.Name, mockURL)
+	}
+	fmt.Printf("\nProtoMock 已启动\n  管理台:   %s\n%s  配置文件: %s\n按 Ctrl+C 停止\n\n", eng.AdminURL(), projectLines.String(), cfgPath)
+	slog.Info("ProtoMock 已启动", append([]any{"version", version.Version, "admin", eng.AdminURL(), "config", cfgPath}, projectLogs...)...)
+	for _, project := range cfg.Projects {
+		if project.TLS.Enabled && project.TLS.CertFile == "" {
+			slog.Info("已启用自动生成的自签证书（HTTPS/WSS），客户端需忽略证书校验", "project", project.Name)
+		}
 	}
 	if opts.open {
 		if err := openbrowser.Open(eng.AdminURL()); err != nil {

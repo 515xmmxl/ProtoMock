@@ -100,14 +100,21 @@ func startTestEngine(t *testing.T, routes []config.Route, mutate func(cfg *confi
 		adminPort = freePort(t)
 	}
 	cfg := &config.Config{
-		Version: 1,
-		Server: config.ServerConfig{
+		Version: config.CurrentVersion,
+		Admin: config.AdminConfig{
 			Host:      "127.0.0.1",
-			MockPort:  mockPort,
 			AdminPort: adminPort,
-			CORS:      true,
 		},
-		Routes: routes,
+		Projects: []config.Project{
+			{
+				ID:       "test",
+				Name:     "测试项目",
+				Host:     "127.0.0.1",
+				MockPort: mockPort,
+				CORS:     true,
+				Routes:   routes,
+			},
+		},
 	}
 	if mutate != nil {
 		mutate(cfg)

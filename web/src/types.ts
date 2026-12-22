@@ -6,12 +6,9 @@ export interface TLSConfig {
   key_file?: string
 }
 
-export interface ServerConfig {
+export interface AdminConfig {
   host: string
-  mock_port: number
   admin_port: number
-  cors: boolean
-  tls: TLSConfig
 }
 
 export interface MatchRule {
@@ -62,16 +59,33 @@ export interface Route {
   protocol: Protocol
   method?: string
   path: string
+  disabled?: boolean
   match: MatchRule
   response?: HTTPResponse
   sse?: SSERule
   websocket?: WebSocketRule
 }
 
+export interface Project {
+  id: string
+  name: string
+  host: string
+  mock_port: number
+  cors: boolean
+  tls: TLSConfig
+  routes: Route[]
+}
+
 export interface Config {
   version: number
-  server: ServerConfig
-  routes: Route[]
+  admin: AdminConfig
+  projects: Project[]
+}
+
+export interface HealthProject {
+  id: string
+  name: string
+  mock_url: string
 }
 
 export interface Health {
@@ -81,12 +95,28 @@ export interface Health {
   admin_url: string
   config_path: string
   started_at: string
+  projects?: HealthProject[]
+}
+
+export interface UpdateInfo {
+  current: string
+  latest?: string
+  has_update: boolean
+  release_url?: string
+  release_name?: string
+  published_at?: string
+  notes?: string
+  download_url?: string
+  error?: string
+  checked_at?: string
 }
 
 export interface LogEntry {
   id: number
   time: string
   protocol: Protocol
+  project_id?: string
+  project_name?: string
   method?: string
   path: string
   query?: string

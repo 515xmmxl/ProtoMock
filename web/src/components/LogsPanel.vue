@@ -25,7 +25,7 @@ const filteredLogs = computed(() => {
   return logs.value.filter((entry) => {
     if (protocolFilter.value !== 'all' && entry.protocol !== protocolFilter.value) return false
     if (!keyword) return true
-    const haystack = [entry.path, entry.method, entry.route_name, entry.message, entry.response_body]
+    const haystack = [entry.path, entry.method, entry.project_name, entry.route_name, entry.message, entry.response_body]
       .filter(Boolean)
       .join(' ')
       .toLowerCase()
@@ -193,14 +193,17 @@ onBeforeUnmount(() => {
       <div v-if="loading" class="empty">加载日志中...</div>
       <div v-else-if="filteredLogs.length === 0" class="empty">
         暂无日志。用 Postman、curl、浏览器或 WebSocket 客户端请求模拟地址后，这里会实时出现记录。
-        <div v-if="health" class="hint">
-          模拟地址：<code>{{ health.mock_url }}</code>
+        <div v-if="health?.projects && health.projects.length > 0" class="hint">
+          <div v-for="project in health.projects" :key="project.id">
+            {{ project.name }}：<code>{{ project.mock_url }}</code>
+          </div>
         </div>
       </div>
       <table v-else class="logs-table">
         <thead>
           <tr>
             <th>时间</th>
+            <th>项目</th>
             <th>协议</th>
             <th>方法 / 事件</th>
             <th>路径 / 消息</th>
@@ -216,6 +219,7 @@ onBeforeUnmount(() => {
               @click="toggleExpand(entry.id)"
             >
               <td class="mono">{{ formatTime(entry.time) }}</td>
+              <td class="project-cell">{{ entry.project_name || '-' }}</td>
               <td>
                 <span :class="['badge', 'protocol-' + entry.protocol]">{{ protocolLabel(entry.protocol) }}</span>
               </td>
@@ -240,7 +244,7 @@ onBeforeUnmount(() => {
               <td>{{ entry.route_name || (entry.matched ? '-' : '未命中') }}</td>
             </tr>
             <tr v-if="expandedId === entry.id" class="detail-row">
-              <td colspan="7">
+              <td colspan="8">
                 <div v-if="hasDetail(entry)" class="log-detail">
                   <div v-if="entry.query" class="detail-block">
                     <h4>Query</h4>

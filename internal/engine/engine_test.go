@@ -7,7 +7,9 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -206,14 +208,25 @@ func TestAdminConfigUpdatePersistsAndHotReloads(t *testing.T) {
 	}
 	resp.Body.Close()
 
-	cfg.Routes = append(cfg.Routes, config.Route{
-		ID:       "new-route",
-		Name:     "new",
-		Protocol: config.ProtocolHTTP,
-		Method:   "GET",
-		Path:     "/api/new",
-		Response: &config.HTTPResponse{Status: 200, Body: "ok-new"},
-	})
+	cfg.Projects[0].Routes = append(cfg.Projects[0].Routes,
+		config.Route{
+			ID:       "new-route",
+			Name:     "new",
+			Protocol: config.ProtocolHTTP,
+			Method:   "GET",
+			Path:     "/api/new",
+			Response: &config.HTTPResponse{Status: 200, Body: "ok-new"},
+		},
+		config.Route{
+			ID:       "disabled-route",
+			Name:     "disabled",
+			Protocol: config.ProtocolHTTP,
+			Method:   "GET",
+			Path:     "/api/disabled",
+			Disabled: true,
+			Response: &config.HTTPResponse{Status: 200, Body: "should-not-match"},
+		},
+	)
 	payload, _ := json.Marshal(cfg)
 	req, _ := http.NewRequest(http.MethodPut, eng.AdminURL()+"/api/config", bytes.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
@@ -221,19 +234,25 @@ func TestAdminConfigUpdatePersistsAndHotReloads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var putResult struct {
-		Config   config.Config `json:"config"`
-		Warnings []string      `json:"warnings"`
+	rawResult, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(string(rawResult), `"warnings":[]`) {
+		t.Fatalf("保存配置失败: %d %s", resp.StatusCode, rawResult)
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&putResult); err != nil {
+	var putResult struct {
+		Config       config.Config `json:"config"`
+		Warnings     []string      `json:"warnings"`
+		AdminURL     string        `json:"admin_url"`
+		AdminChanged bool          `json:"admin_changed"`
+	}
+	if err := json.Unmarshal(rawResult, &putResult); err != nil {
 		t.Fatalf("解析保存结果失败: %v", err)
 	}
-	resp.Body.Close()
-	if resp.StatusCode != 200 || len(putResult.Warnings) != 0 {
-		t.Fatalf("保存配置失败: %d warnings=%v", resp.StatusCode, putResult.Warnings)
+	if len(putResult.Warnings) != 0 || putResult.AdminChanged {
+		t.Fatalf("保存结果异常: %+v", putResult)
 	}
 
-	// 热生效：无需重启即可访问新路由
+	// 热生效：无需重启即可访问新路由，停用路由不参与匹配
 	mockResp, err := http.Get(eng.MockURL() + "/api/new")
 	if err != nil {
 		t.Fatal(err)
@@ -243,6 +262,14 @@ func TestAdminConfigUpdatePersistsAndHotReloads(t *testing.T) {
 	if mockResp.StatusCode != 200 || string(body) != "ok-new" {
 		t.Fatalf("新路由未生效: %d %s", mockResp.StatusCode, body)
 	}
+	disabledResp, err := http.Get(eng.MockURL() + "/api/disabled")
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabledResp.Body.Close()
+	if disabledResp.StatusCode != 404 {
+		t.Fatalf("停用路由不应命中，实际 %d", disabledResp.StatusCode)
+	}
 
 	// 持久化：配置文件应写入新路由
 	saved, err := config.Load(eng.ConfigPath())
@@ -250,7 +277,7 @@ func TestAdminConfigUpdatePersistsAndHotReloads(t *testing.T) {
 		t.Fatalf("重新加载配置文件失败: %v", err)
 	}
 	found := false
-	for _, route := range saved.Routes {
+	for _, route := range saved.Projects[0].Routes {
 		if route.ID == "new-route" {
 			found = true
 		}
@@ -259,8 +286,31 @@ func TestAdminConfigUpdatePersistsAndHotReloads(t *testing.T) {
 		t.Fatalf("配置文件未保存新路由")
 	}
 
+	// 修改项目端口后立即热重绑，无需重启
+	newPort := freePort(t)
+	cfg.Projects[0].MockPort = newPort
+	payload, _ = json.Marshal(cfg)
+	req, _ = http.NewRequest(http.MethodPut, eng.AdminURL()+"/api/config", bytes.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("修改端口保存失败: %d", resp.StatusCode)
+	}
+	reboundResp, err := http.Get("http://127.0.0.1:" + strconv.Itoa(newPort) + "/api/new")
+	if err != nil {
+		t.Fatalf("新端口未生效: %v", err)
+	}
+	reboundResp.Body.Close()
+	if reboundResp.StatusCode != 200 {
+		t.Fatalf("新端口状态码 = %d", reboundResp.StatusCode)
+	}
+
 	// 非法配置被拒绝，且不影响现有运行状态
-	cfg.Routes[0].Protocol = "bad"
+	cfg.Projects[0].Routes[0].Protocol = "bad"
 	payload, _ = json.Marshal(cfg)
 	req, _ = http.NewRequest(http.MethodPut, eng.AdminURL()+"/api/config", bytes.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
@@ -279,6 +329,42 @@ func TestAdminConfigUpdatePersistsAndHotReloads(t *testing.T) {
 	mockResp.Body.Close()
 	if mockResp.StatusCode != 200 {
 		t.Fatalf("非法配置保存失败后不应破坏现有路由")
+	}
+}
+
+func TestUpdateConfigRejectsOccupiedPort(t *testing.T) {
+	eng := startTestEngine(t, testRoutes(), nil)
+
+	raw, err := json.Marshal(eng.StateConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var next config.Config
+	if err := json.Unmarshal(raw, &next); err != nil {
+		t.Fatal(err)
+	}
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("占用测试端口失败: %v", err)
+	}
+	defer occupied.Close()
+	occupiedPort := occupied.Addr().(*net.TCPAddr).Port
+	oldPort := next.Projects[0].MockPort
+	next.Projects[0].MockPort = occupiedPort
+
+	if _, err := eng.UpdateConfig(&next, true); err == nil {
+		t.Fatalf("端口被占用时应返回错误")
+	}
+	if got := eng.StateConfig().Projects[0].MockPort; got != oldPort {
+		t.Fatalf("保存失败后配置不应变更: %d != %d", got, oldPort)
+	}
+	resp, err := http.Get(eng.MockURL() + "/api/hello")
+	if err != nil {
+		t.Fatalf("回滚后旧端口应保持可用: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("旧端口状态码 = %d", resp.StatusCode)
 	}
 }
 
@@ -329,7 +415,7 @@ func TestAdminLogStream(t *testing.T) {
 
 func TestSelfSignedHTTPS(t *testing.T) {
 	eng := startTestEngine(t, testRoutes(), func(cfg *config.Config) {
-		cfg.Server.TLS.Enabled = true
+		cfg.Projects[0].TLS.Enabled = true
 	})
 	if !strings.HasPrefix(eng.MockURL(), "https://") {
 		t.Fatalf("启用 TLS 后模拟地址应为 https: %s", eng.MockURL())
@@ -346,24 +432,5 @@ func TestSelfSignedHTTPS(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
 		t.Fatalf("HTTPS 状态码 = %d", resp.StatusCode)
-	}
-}
-
-func TestBindWarnings(t *testing.T) {
-	oldServer := config.ServerConfig{Host: "127.0.0.1", MockPort: 3000, AdminPort: 3100}
-	same := oldServer
-	if warnings := bindWarnings(oldServer, same); len(warnings) != 0 {
-		t.Fatalf("未变更不应产生警告: %v", warnings)
-	}
-	changed := oldServer
-	changed.MockPort = 4000
-	warnings := bindWarnings(oldServer, changed)
-	if len(warnings) != 1 || !strings.Contains(warnings[0], "模拟服务") {
-		t.Fatalf("端口变更警告异常: %v", warnings)
-	}
-	changedTLS := oldServer
-	changedTLS.TLS.Enabled = true
-	if warnings := bindWarnings(oldServer, changedTLS); len(warnings) != 1 || !strings.Contains(warnings[0], "TLS") {
-		t.Fatalf("TLS 变更警告异常: %v", warnings)
 	}
 }

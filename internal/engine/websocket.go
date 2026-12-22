@@ -11,7 +11,7 @@ import (
 	"github.com/515xmmxl/ProtoMock/internal/tmpl"
 )
 
-func (e *Engine) handleWebSocket(w http.ResponseWriter, r *http.Request, cr *compiledRoute, params map[string]string, body string, start time.Time) {
+func (e *Engine) handleWebSocket(w http.ResponseWriter, r *http.Request, project *compiledProject, cr *compiledRoute, params map[string]string, body string, start time.Time) {
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		// 本地模拟器允许任意来源的客户端连接（Postman、浏览器页面等）
 		InsecureSkipVerify: true,
@@ -32,7 +32,7 @@ func (e *Engine) handleWebSocket(w http.ResponseWriter, r *http.Request, cr *com
 	}()
 	defer conn.CloseNow()
 
-	e.recordWSLog(cr, r, "connect", "WebSocket 连接已建立", http.StatusSwitchingProtocols)
+	e.recordWSLog(project, cr, r, "connect", "WebSocket 连接已建立", http.StatusSwitchingProtocols)
 
 	for _, outbound := range cr.route.WebSocket.OnConnect {
 		if outbound.DelayMs > 0 && !sleepWithContext(r.Context(), e.ctx, time.Duration(outbound.DelayMs)*time.Millisecond) {
@@ -46,7 +46,7 @@ func (e *Engine) handleWebSocket(w http.ResponseWriter, r *http.Request, cr *com
 		if writeErr := writeWS(ctx, conn, websocket.MessageText, text); writeErr != nil {
 			return
 		}
-		e.recordWSLog(cr, r, "send", text, 0)
+		e.recordWSLog(project, cr, r, "send", text, 0)
 	}
 
 	for {
@@ -55,7 +55,7 @@ func (e *Engine) handleWebSocket(w http.ResponseWriter, r *http.Request, cr *com
 			break
 		}
 		text := string(payload)
-		e.recordWSLog(cr, r, "receive", text, 0)
+		e.recordWSLog(project, cr, r, "receive", text, 0)
 
 		for _, rule := range cr.route.WebSocket.OnMessage {
 			if rule.Match != "*" && rule.Match != text {
@@ -68,7 +68,7 @@ func (e *Engine) handleWebSocket(w http.ResponseWriter, r *http.Request, cr *com
 				if writeErr := writeWS(ctx, conn, msgType, text); writeErr != nil {
 					return
 				}
-				e.recordWSLog(cr, r, "send", text, 0)
+				e.recordWSLog(project, cr, r, "send", text, 0)
 			}
 			if rule.Send != "" {
 				rendered, renderErr := tmpl.Render(rule.Send, buildTemplateData(r, params, body, text, 0))
@@ -79,14 +79,14 @@ func (e *Engine) handleWebSocket(w http.ResponseWriter, r *http.Request, cr *com
 				if writeErr := writeWS(ctx, conn, websocket.MessageText, rendered); writeErr != nil {
 					return
 				}
-				e.recordWSLog(cr, r, "send", rendered, 0)
+				e.recordWSLog(project, cr, r, "send", rendered, 0)
 			}
 			// 按配置顺序只应用第一条命中的规则
 			break
 		}
 	}
 
-	e.recordWSLog(cr, r, "close", "WebSocket 连接已关闭", 0)
+	e.recordWSLog(project, cr, r, "close", "WebSocket 连接已关闭", 0)
 	_ = conn.Close(websocket.StatusNormalClosure, "")
 }
 
