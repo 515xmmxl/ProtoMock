@@ -2,7 +2,7 @@
 
 ## 项目约定
 
-- Go 1.24+ 编写后端与 CLI，Vue 3 + Vite + TypeScript 编写内嵌 Web 管理台。界面文案、文档、注释、提交信息统一使用简体中文。
+- Go 1.26+ 编写后端与 CLI，Vue 3 + Vite + TypeScript 编写内嵌 Web 管理台。界面文案、文档、注释、提交信息统一使用简体中文。
 - 后端分层：`cmd/protomock` 仅做 CLI 与装配；`internal/config` 负责配置结构、默认值与校验；`internal/engine` 负责协议匹配、HTTP/SSE/WebSocket 处理、管理 API 与日志；`internal/tmpl` 负责响应模板；`internal/webui` 负责内嵌静态资源。
 - 前端源码在 `web/`，构建产物输出到 `internal/webui/dist/`（已 gitignore）。后端通过 `-tags webui` 嵌入构建产物；不带标签时使用 `internal/webui/placeholder/index.html` 占位页，保证克隆后可直接运行 Go 测试。
 - 配置字段同时使用 YAML（`snake_case`）与 JSON，修改结构时需同步 `web/src/types.ts`。
