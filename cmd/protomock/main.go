@@ -28,6 +28,8 @@ type serveOptions struct {
 }
 
 func main() {
+	// cobra 默认在 Windows 资源管理器双击时只打印提示并退出，这里关闭该保护以便双击直接启动服务
+	cobra.MousetrapHelpText = ""
 	if err := newRootCmd().Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "错误:", err)
 		os.Exit(1)
