@@ -1,0 +1,174 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/515xmmxl/ProtoMock/internal/config"
+	"github.com/515xmmxl/ProtoMock/internal/engine"
+	"github.com/515xmmxl/ProtoMock/internal/openbrowser"
+	"github.com/515xmmxl/ProtoMock/internal/version"
+)
+
+type serveOptions struct {
+	configPath string
+	host       string
+	mockPort   int
+	adminPort  int
+	open       bool
+}
+
+func main() {
+	if err := newRootCmd().Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, "错误:", err)
+		os.Exit(1)
+	}
+}
+
+func newRootCmd() *cobra.Command {
+	opts := &serveOptions{}
+	cmd := &cobra.Command{
+		Use:          "protomock",
+		Short:        "ProtoMock - HTTP / WebSocket / SSE 协议模拟器",
+		Long:         "ProtoMock 是本地优先的多协议模拟服务端：配置好路径与响应即可用 Postman、curl、浏览器等客户端直接调通，并提供内嵌 Web 管理台。",
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
+		RunE: func(_ *cobra.Command, _ []string) error {
+			return runServe(opts)
+		},
+	}
+	cmd.Flags().StringVarP(&opts.configPath, "config", "c", "", "配置文件路径（默认当前目录 protomock.yaml 或用户配置目录）")
+	cmd.Flags().StringVar(&opts.host, "host", "", "监听地址（覆盖配置文件）")
+	cmd.Flags().IntVar(&opts.mockPort, "mock-port", 0, "模拟服务端口（覆盖配置文件）")
+	cmd.Flags().IntVar(&opts.adminPort, "admin-port", 0, "管理台端口（覆盖配置文件）")
+	cmd.Flags().BoolVar(&opts.open, "open", true, "启动后自动打开浏览器管理台")
+	cmd.AddCommand(newInitCmd(), newVersionCmd())
+	return cmd
+}
+
+func newInitCmd() *cobra.Command {
+	var path string
+	var force bool
+	cmd := &cobra.Command{
+		Use:   "init",
+		Short: "生成示例配置文件 protomock.yaml",
+		Args:  cobra.NoArgs,
+		RunE: func(_ *cobra.Command, _ []string) error {
+			if _, err := os.Stat(path); err == nil && !force {
+				return fmt.Errorf("配置文件已存在: %s（使用 --force 覆盖）", path)
+			}
+			if err := config.Save(path, config.Sample()); err != nil {
+				return err
+			}
+			fmt.Printf("已生成示例配置: %s\n运行 protomock -c %s 启动服务\n", path, path)
+			return nil
+		},
+	}
+	cmd.Flags().StringVarP(&path, "config", "c", "protomock.yaml", "输出配置文件路径")
+	cmd.Flags().BoolVar(&force, "force", false, "覆盖已存在的文件")
+	return cmd
+}
+
+func newVersionCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "version",
+		Short: "显示版本号",
+		Args:  cobra.NoArgs,
+		Run: func(_ *cobra.Command, _ []string) {
+			fmt.Println("ProtoMock " + version.Version)
+		},
+	}
+}
+
+func runServe(opts *serveOptions) error {
+	cfgPath, err := resolveConfigPath(opts.configPath)
+	if err != nil {
+		return err
+	}
+	cfg, err := loadOrCreateConfig(cfgPath)
+	if err != nil {
+		return err
+	}
+	if opts.host != "" {
+		cfg.Server.Host = opts.host
+	}
+	if opts.mockPort != 0 {
+		cfg.Server.MockPort = opts.mockPort
+	}
+	if opts.adminPort != 0 {
+		cfg.Server.AdminPort = opts.adminPort
+	}
+	config.Normalize(cfg)
+	if err := config.Validate(cfg); err != nil {
+		return err
+	}
+
+	eng, err := engine.New(cfgPath, cfg, version.Version)
+	if err != nil {
+		return err
+	}
+	if err := eng.Start(); err != nil {
+		return err
+	}
+
+	fmt.Printf("\nProtoMock 已启动\n  模拟服务: %s\n  管理台:   %s\n  配置文件: %s\n按 Ctrl+C 停止\n\n", eng.MockURL(), eng.AdminURL(), cfgPath)
+	slog.Info("ProtoMock 已启动", "version", version.Version, "mock", eng.MockURL(), "admin", eng.AdminURL(), "config", cfgPath)
+	if cfg.Server.TLS.Enabled && cfg.Server.TLS.CertFile == "" {
+		slog.Info("已启用自动生成的自签证书（HTTPS/WSS），客户端需忽略证书校验")
+	}
+	if opts.open {
+		if err := openbrowser.Open(eng.AdminURL()); err != nil {
+			slog.Debug("自动打开浏览器失败，请手动访问管理台地址", "err", err)
+		}
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	<-ctx.Done()
+	slog.Info("正在停止 ProtoMock...")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return eng.Stop(shutdownCtx)
+}
+
+func resolveConfigPath(flagPath string) (string, error) {
+	if flagPath != "" {
+		return flagPath, nil
+	}
+	if _, err := os.Stat("protomock.yaml"); err == nil {
+		return "protomock.yaml", nil
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("无法确定用户配置目录: %w", err)
+	}
+	return filepath.Join(dir, "ProtoMock", "protomock.yaml"), nil
+}
+
+func loadOrCreateConfig(path string) (*config.Config, error) {
+	if _, err := os.Stat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			cfg := config.Sample()
+			if saveErr := config.Save(path, cfg); saveErr != nil {
+				return nil, fmt.Errorf("生成示例配置失败: %w", saveErr)
+			}
+			fmt.Printf("未找到配置文件，已生成示例配置: %s\n", path)
+			return cfg, nil
+		}
+		return nil, fmt.Errorf("读取配置文件 %s 失败: %w", path, err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		return nil, fmt.Errorf("加载配置文件 %s 失败: %w", path, err)
+	}
+	return cfg, nil
+}

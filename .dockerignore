@@ -1,0 +1,9 @@
+.git
+.github
+artifacts
+dist
+web/node_modules
+internal/webui/dist
+*.exe
+*.test
+*.out

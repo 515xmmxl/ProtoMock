@@ -1,0 +1,278 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { api } from '../api'
+import type { Health, LogEntry } from '../types'
+
+defineProps<{ health: Health | null }>()
+
+const logs = ref<LogEntry[]>([])
+const live = ref(true)
+const loading = ref(false)
+const error = ref('')
+const protocolFilter = ref('all')
+const filterOptions = [
+  { value: 'all', label: '全部' },
+  { value: 'http', label: 'HTTP' },
+  { value: 'sse', label: 'SSE' },
+  { value: 'websocket', label: 'WS' },
+]
+const search = ref('')
+const expandedId = ref<number | null>(null)
+let source: EventSource | null = null
+
+const filteredLogs = computed(() => {
+  const keyword = search.value.trim().toLowerCase()
+  return logs.value.filter((entry) => {
+    if (protocolFilter.value !== 'all' && entry.protocol !== protocolFilter.value) return false
+    if (!keyword) return true
+    const haystack = [entry.path, entry.method, entry.route_name, entry.message, entry.response_body]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase()
+    return haystack.includes(keyword)
+  })
+})
+
+async function loadLogs() {
+  loading.value = true
+  error.value = ''
+  try {
+    const data = await api.getLogs()
+    logs.value = data.items
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    loading.value = false
+  }
+}
+
+function connectStream() {
+  source?.close()
+  source = new EventSource('/api/logs/stream')
+  source.onmessage = (event) => {
+    try {
+      const entry = JSON.parse(event.data) as LogEntry
+      logs.value.unshift(entry)
+      if (logs.value.length > 500) logs.value.length = 500
+    } catch {
+      // 忽略格式异常的心跳/非日志消息
+    }
+  }
+}
+
+function toggleLive() {
+  live.value = !live.value
+  if (live.value) {
+    connectStream()
+  } else {
+    source?.close()
+    source = null
+  }
+}
+
+async function clearLogs() {
+  try {
+    await api.clearLogs()
+    logs.value = []
+    expandedId.value = null
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : String(err)
+  }
+}
+
+function toggleExpand(id: number) {
+  expandedId.value = expandedId.value === id ? null : id
+}
+
+function formatTime(value: string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  const time = date.toLocaleTimeString('zh-CN', { hour12: false })
+  return `${time}.${String(date.getMilliseconds()).padStart(3, '0')}`
+}
+
+function protocolLabel(protocol: string): string {
+  return protocol === 'websocket' ? 'WS' : protocol.toUpperCase()
+}
+
+function eventLabel(event?: string): string {
+  switch (event) {
+    case 'connect':
+      return '连接'
+    case 'receive':
+      return '接收'
+    case 'send':
+      return '发送'
+    case 'close':
+      return '关闭'
+    default:
+      return event || ''
+  }
+}
+
+function statusText(entry: LogEntry): string {
+  if (entry.protocol === 'websocket') {
+    if (entry.event === 'connect') return '101'
+    return eventLabel(entry.event)
+  }
+  return entry.status ? String(entry.status) : '-'
+}
+
+function rowSummary(entry: LogEntry): string {
+  if (entry.protocol === 'websocket') return entry.message || ''
+  return entry.path
+}
+
+function pretty(value: unknown): string {
+  if (value === undefined || value === null || value === '') return ''
+  if (typeof value === 'string') return value
+  try {
+    return JSON.stringify(value, null, 2)
+  } catch {
+    return String(value)
+  }
+}
+
+function hasDetail(entry: LogEntry): boolean {
+  return Boolean(
+    entry.query ||
+      entry.request_headers ||
+      entry.request_body ||
+      entry.response_headers ||
+      entry.response_body ||
+      entry.message,
+  )
+}
+
+onMounted(() => {
+  loadLogs()
+  connectStream()
+})
+
+onBeforeUnmount(() => {
+  source?.close()
+})
+</script>
+
+<template>
+  <section class="panel">
+    <div class="panel-header">
+      <div>
+        <h2>请求日志</h2>
+        <p class="muted">
+          实时查看模拟服务的 HTTP、SSE 与 WebSocket 交互；点击任意一行展开请求与响应详情。
+        </p>
+      </div>
+      <div class="panel-actions">
+        <button :class="['btn', live ? 'primary' : 'ghost']" type="button" @click="toggleLive">
+          {{ live ? '● 实时中' : '○ 已暂停' }}
+        </button>
+        <button class="btn ghost" type="button" @click="clearLogs">清空日志</button>
+      </div>
+    </div>
+
+    <div class="logs-toolbar card">
+      <div class="filter-group">
+        <button
+          v-for="item in filterOptions"
+          :key="item.value"
+          type="button"
+          :class="['chip', { active: protocolFilter === item.value }]"
+          @click="protocolFilter = item.value"
+        >
+          {{ item.label }}
+        </button>
+      </div>
+      <input v-model="search" class="search-input" placeholder="搜索路径、路由、消息..." />
+      <span class="muted log-count">{{ filteredLogs.length }} 条</span>
+    </div>
+
+    <div v-if="error" class="error-box">{{ error }}</div>
+
+    <div class="card logs-table-wrap">
+      <div v-if="loading" class="empty">加载日志中...</div>
+      <div v-else-if="filteredLogs.length === 0" class="empty">
+        暂无日志。用 Postman、curl、浏览器或 WebSocket 客户端请求模拟地址后，这里会实时出现记录。
+        <div v-if="health" class="hint">
+          模拟地址：<code>{{ health.mock_url }}</code>
+        </div>
+      </div>
+      <table v-else class="logs-table">
+        <thead>
+          <tr>
+            <th>时间</th>
+            <th>协议</th>
+            <th>方法 / 事件</th>
+            <th>路径 / 消息</th>
+            <th>状态</th>
+            <th>耗时</th>
+            <th>命中路由</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template v-for="entry in filteredLogs" :key="entry.id">
+            <tr
+              :class="['log-row', { expanded: expandedId === entry.id, unmatched: !entry.matched }]"
+              @click="toggleExpand(entry.id)"
+            >
+              <td class="mono">{{ formatTime(entry.time) }}</td>
+              <td>
+                <span :class="['badge', 'protocol-' + entry.protocol]">{{ protocolLabel(entry.protocol) }}</span>
+              </td>
+              <td class="mono">
+                <template v-if="entry.protocol === 'websocket'">
+                  <span class="event-label">{{ eventLabel(entry.event) }}</span>
+                </template>
+                <template v-else>{{ entry.method }}</template>
+              </td>
+              <td class="path-cell mono">{{ rowSummary(entry) }}</td>
+              <td>
+                <span
+                  :class="[
+                    'status',
+                    entry.protocol === 'websocket' ? 'ws' : !entry.matched || (entry.status || 0) >= 500 ? 'bad' : (entry.status || 0) >= 400 ? 'warn' : 'ok',
+                  ]"
+                >
+                  {{ statusText(entry) }}
+                </span>
+              </td>
+              <td class="mono">{{ entry.duration_ms }}ms</td>
+              <td>{{ entry.route_name || (entry.matched ? '-' : '未命中') }}</td>
+            </tr>
+            <tr v-if="expandedId === entry.id" class="detail-row">
+              <td colspan="7">
+                <div v-if="hasDetail(entry)" class="log-detail">
+                  <div v-if="entry.query" class="detail-block">
+                    <h4>Query</h4>
+                    <pre>{{ entry.query }}</pre>
+                  </div>
+                  <div v-if="entry.request_headers" class="detail-block">
+                    <h4>请求头</h4>
+                    <pre>{{ pretty(entry.request_headers) }}</pre>
+                  </div>
+                  <div v-if="entry.request_body" class="detail-block">
+                    <h4>请求体</h4>
+                    <pre>{{ entry.request_body }}</pre>
+                  </div>
+                  <div v-if="entry.message" class="detail-block">
+                    <h4>WebSocket 消息</h4>
+                    <pre>{{ entry.message }}</pre>
+                  </div>
+                  <div v-if="entry.response_headers" class="detail-block">
+                    <h4>响应头</h4>
+                    <pre>{{ pretty(entry.response_headers) }}</pre>
+                  </div>
+                  <div v-if="entry.response_body" class="detail-block">
+                    <h4>响应体</h4>
+                    <pre>{{ entry.response_body }}</pre>
+                  </div>
+                </div>
+                <div v-else class="muted">该记录没有更多详情。</div>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</template>

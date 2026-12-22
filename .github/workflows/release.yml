@@ -1,0 +1,268 @@
+name: 发布版本
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '版本号（如 v0.1.0 或 0.1.0；留空自动取最新稳定版补丁号 +1，首次发布为 0.1.0）'
+        required: false
+        type: string
+
+concurrency:
+  group: protomock-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: 准备发布版本
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      sha: ${{ steps.version.outputs.sha }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 计算版本号并校验
+        id: version
+        env:
+          REQUESTED_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          REPO="515xmmxl/ProtoMock"
+          if [ "$GITHUB_REPOSITORY" != "$REPO" ]; then
+            echo "发布流水线只允许在 ${REPO} 运行，当前仓库：${GITHUB_REPOSITORY}" >&2
+            exit 1
+          fi
+          TAG="$(printf '%s' "${REQUESTED_TAG}" | tr -d '[:space:]')"
+          RELEASES="$(gh api "repos/${REPO}/releases?per_page=100")"
+          if [ -z "$TAG" ]; then
+            LAST="$(echo "$RELEASES" | jq -r '[.[] | select(.draft == false and .prerelease == false and (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))) | .tag_name | ltrimstr("v")] | sort_by(split(".") | map(tonumber)) | last // empty')"
+            if [ -z "$LAST" ]; then
+              VERSION="0.1.0"
+            else
+              IFS=. read -r MAJOR MINOR PATCH <<< "$LAST"
+              VERSION="${MAJOR}.${MINOR}.$((PATCH + 1))"
+            fi
+            TAG="v${VERSION}"
+          else
+            VERSION="${TAG#v}"
+            if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "版本号格式错误：${TAG}，应为 vX.Y.Z 或 X.Y.Z" >&2
+              exit 1
+            fi
+            TAG="v${VERSION}"
+          fi
+          HIGHEST="$(echo "$RELEASES" | jq -r '[.[] | select(.draft == false and .prerelease == false and (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))) | .tag_name | ltrimstr("v")] | sort_by(split(".") | map(tonumber)) | last // empty')"
+          if [ -n "$HIGHEST" ] && [ "$(printf '%s\n%s\n' "$HIGHEST" "$VERSION" | sort -V | tail -n 1)" != "$VERSION" ]; then
+            echo "已存在更新的稳定版本 v${HIGHEST}，禁止发布更旧的版本" >&2
+            exit 1
+          fi
+          if echo "$RELEASES" | jq -e --arg tag "$TAG" '[.[] | select(.tag_name == $tag)] | length > 0' >/dev/null; then
+            echo "已存在标签 ${TAG} 的 Release 或草稿，每次发布必须是全新版本" >&2
+            exit 1
+          fi
+          if gh api "repos/${REPO}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            echo "标签 ${TAG} 已存在，请递增版本号" >&2
+            exit 1
+          fi
+          SHA="$(git rev-parse HEAD)"
+          {
+            echo "### 准备发布版本"
+            echo "- 版本号：${VERSION}"
+            echo "- 标签：${TAG}"
+            echo "- 提交：${SHA}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: 测试
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - name: 配置 Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: 配置 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: 构建管理台
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+      - name: Go 静态检查与测试
+        run: |
+          go vet ./...
+          go test ./...
+      - name: 编译完整二进制
+        run: go build -tags webui -trimpath -o /tmp/protomock ./cmd/protomock
+
+  windows-installer:
+    name: Windows 安装包
+    needs: [prepare, test]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - name: 配置 Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: 配置 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: 构建管理台
+        working-directory: web
+        shell: bash
+        run: |
+          npm ci
+          npm run build
+      - name: 编译 Windows 程序
+        shell: bash
+        run: |
+          mkdir -p dist
+          go build -tags webui -trimpath \
+            -ldflags "-s -w -X github.com/515xmmxl/ProtoMock/internal/version.Version=${{ needs.prepare.outputs.version }}" \
+            -o dist/protomock.exe ./cmd/protomock
+      - name: 生成 Inno Setup 安装包
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = "${env:ProgramFiles}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (-not (Test-Path $iscc)) { $iscc = "${env:ProgramFiles}\Inno Setup 6\ISCC.exe" }
+          }
+          if (-not (Test-Path $iscc)) { throw "未找到 Inno Setup 的 ISCC.exe" }
+          & $iscc "/DAppVersion=${{ needs.prepare.outputs.version }}" "/DAppExe=..\..\dist\protomock.exe" "packaging\windows\protomock.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: 上传安装包构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/ProtoMock-Setup-${{ needs.prepare.outputs.version }}-win-x64.exe
+          if-no-files-found: error
+
+  release:
+    name: 构建并发布
+    needs: [prepare, test, windows-installer]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - name: 检出待发布提交
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
+      - name: 下载 Windows 安装包
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+          path: release-extra
+      - name: 创建版本标签
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if ! git rev-parse -q --verify "refs/tags/${TAG}^{commit}" >/dev/null; then
+            git tag -a "${TAG}" -m "ProtoMock ${TAG}" "${SHA}"
+            git push origin "refs/tags/${TAG}"
+          fi
+      - name: 配置 Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: 配置 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: 构建管理台
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+      - name: GoReleaser 构建并发布
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  docker:
+    name: Docker 镜像
+    needs: [prepare, release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: 检出发布标签
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+      - name: 配置 QEMU
+        uses: docker/setup-qemu-action@v3
+      - name: 配置 Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: 登录 GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: 构建并推送多架构镜像
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            VERSION=${{ needs.prepare.outputs.version }}
+          tags: |
+            ghcr.io/515xmmxl/protomock:${{ needs.prepare.outputs.version }}
+            ghcr.io/515xmmxl/protomock:latest

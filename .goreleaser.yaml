@@ -1,0 +1,106 @@
+version: 2
+
+project_name: protomock
+
+builds:
+  - id: protomock
+    main: ./cmd/protomock
+    binary: protomock
+    flags:
+      - -tags=webui
+    ldflags:
+      - -s -w -X github.com/515xmmxl/ProtoMock/internal/version.Version={{ .Version }}
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - windows
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ignore:
+      - goos: windows
+        goarch: arm64
+
+archives:
+  - id: protomock
+    ids:
+      - protomock
+    name_template: >-
+      ProtoMock_{{ .Version }}_{{ .Os }}_{{ if eq .Arch "amd64" }}x86_64{{ else }}{{ .Arch }}{{ end }}
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    files:
+      - README.md
+      - LICENSE
+      - examples/protomock.yaml
+
+checksum:
+  name_template: checksums.txt
+
+nfpms:
+  - id: protomock-deb
+    package_name: protomock
+    ids:
+      - protomock
+    vendor: 515xmmxl
+    homepage: https://github.com/515xmmxl/ProtoMock
+    maintainer: 515xmmxl
+    description: 本地优先的 HTTP / WebSocket / SSE 协议模拟器
+    license: MIT
+    formats:
+      - deb
+    contents:
+      - src: examples/protomock.yaml
+        dst: /etc/protomock/protomock.yaml
+        type: config
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs(\\(.+\\))?:"
+      - "^test(\\(.+\\))?:"
+      - "^ci(\\(.+\\))?:"
+      - "^chore(\\(.+\\))?:"
+      - "^Merge "
+      - "^merge "
+  groups:
+    - title: 新功能
+      regexp: "^feat(\\(.+\\))?:"
+      order: 1
+    - title: 问题修复
+      regexp: "^fix(\\(.+\\))?:"
+      order: 2
+    - title: 性能优化
+      regexp: "^perf(\\(.+\\))?:"
+      order: 3
+    - title: 重构与构建
+      regexp: "^(refactor|style|build)(\\(.+\\))?:"
+      order: 4
+    - title: 其他
+      order: 999
+
+release:
+  draft: false
+  prerelease: auto
+  name_template: "ProtoMock {{ .Version }}"
+  extra_files:
+    - glob: ./release-extra/*.exe
+  header: |
+    ## ProtoMock {{ .Version }}
+
+    本地优先的 HTTP / WebSocket / SSE 协议模拟器。
+  footer: |
+    ## 快速开始
+
+    - **Windows**：下载 `ProtoMock-Setup-{{ .Version }}-win-x64.exe` 安装包，或解压 zip 后直接运行 `protomock.exe`
+    - **macOS / Linux**：解压压缩包后运行 `./protomock`（Linux 也可安装 `protomock_*.deb`）
+    - **Docker**：`docker run --rm -p 3000:3000 -p 3100:3100 ghcr.io/515xmmxl/protomock:{{ .Version }}`
+
+    默认模拟服务地址 `http://127.0.0.1:3000`，管理台地址 `http://127.0.0.1:3100`。

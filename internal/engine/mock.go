@@ -1,0 +1,374 @@
+package engine
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/515xmmxl/ProtoMock/internal/config"
+	"github.com/515xmmxl/ProtoMock/internal/tmpl"
+)
+
+const (
+	maxBodyBytes    = 1 << 20
+	maxLogBodyBytes = 8 << 10
+)
+
+type logResult struct {
+	Protocol        string
+	Method          string
+	Status          int
+	Matched         bool
+	RouteID         string
+	RouteName       string
+	ResponseHeaders map[string]string
+	ResponseBody    string
+	Event           string
+	Message         string
+}
+
+func (e *Engine) handleMock(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	st := e.state.Load()
+
+	bodyBytes, _ := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
+	if len(bodyBytes) > maxBodyBytes {
+		bodyBytes = bodyBytes[:maxBodyBytes]
+	}
+	body := string(bodyBytes)
+
+	if st.cors {
+		addCORSHeaders(w, r)
+		if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
+			w.WriteHeader(http.StatusNoContent)
+			e.recordLog(r, body, logResult{
+				Protocol:  config.ProtocolHTTP,
+				Method:    r.Method,
+				Status:    http.StatusNoContent,
+				Matched:   true,
+				RouteName: "CORS 预检",
+				ResponseHeaders: map[string]string{
+					"Access-Control-Allow-Origin":  "*",
+					"Access-Control-Allow-Methods": corsAllowMethods,
+				},
+			})
+			return
+		}
+	}
+
+	if isWebSocketUpgrade(r) {
+		for _, cr := range st.routes {
+			if cr.route.Protocol != config.ProtocolWebSocket {
+				continue
+			}
+			params, ok := cr.match(r, body)
+			if !ok {
+				continue
+			}
+			e.handleWebSocket(w, r, cr, params, body, start)
+			return
+		}
+		e.writeNotFound(w, r, body, start)
+		return
+	}
+
+	for _, cr := range st.routes {
+		if cr.route.Protocol == config.ProtocolWebSocket {
+			continue
+		}
+		params, ok := cr.match(r, body)
+		if !ok {
+			continue
+		}
+		if cr.route.Protocol == config.ProtocolSSE {
+			e.handleSSE(w, r, cr, params, body, start)
+			return
+		}
+		e.handleHTTP(w, r, cr, params, body, start)
+		return
+	}
+	e.writeNotFound(w, r, body, start)
+}
+
+func (e *Engine) handleHTTP(w http.ResponseWriter, r *http.Request, cr *compiledRoute, params map[string]string, body string, start time.Time) {
+	resp := cr.route.Response
+	if resp.DelayMs > 0 && !sleepWithContext(r.Context(), e.ctx, time.Duration(resp.DelayMs)*time.Millisecond) {
+		return
+	}
+
+	data := buildTemplateData(r, params, body, "", 0)
+	renderedBody, err := tmpl.Render(resp.Body, data)
+	if err != nil {
+		e.writeRenderError(w, r, cr, body, start, err)
+		return
+	}
+	headers := make(map[string]string, len(resp.Headers))
+	for key, value := range resp.Headers {
+		renderedValue, renderErr := tmpl.Render(value, data)
+		if renderErr != nil {
+			e.writeRenderError(w, r, cr, body, start, renderErr)
+			return
+		}
+		headers[key] = renderedValue
+		w.Header().Set(key, renderedValue)
+	}
+	if renderedBody != "" && w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	}
+	w.WriteHeader(resp.Status)
+	_, _ = w.Write([]byte(renderedBody))
+
+	e.recordLog(r, body, logResult{
+		Protocol:        config.ProtocolHTTP,
+		Method:          r.Method,
+		Status:          resp.Status,
+		Matched:         true,
+		RouteID:         cr.route.ID,
+		RouteName:       cr.route.Name,
+		ResponseHeaders: headers,
+		ResponseBody:    renderedBody,
+	})
+}
+
+func (e *Engine) writeNotFound(w http.ResponseWriter, r *http.Request, body string, start time.Time) {
+	payload, _ := json.Marshal(map[string]string{
+		"error":  "未匹配到模拟路由",
+		"method": r.Method,
+		"path":   r.URL.Path,
+	})
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = w.Write(payload)
+	e.recordLog(r, body, logResult{
+		Protocol:        config.ProtocolHTTP,
+		Method:          r.Method,
+		Status:          http.StatusNotFound,
+		Matched:         false,
+		ResponseHeaders: map[string]string{"Content-Type": "application/json; charset=utf-8"},
+		ResponseBody:    string(payload),
+	})
+}
+
+func (e *Engine) writeRenderError(w http.ResponseWriter, r *http.Request, cr *compiledRoute, body string, start time.Time, err error) {
+	payload, _ := json.Marshal(map[string]string{"error": "模板渲染失败: " + err.Error()})
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusInternalServerError)
+	_, _ = w.Write(payload)
+	slog.Warn("模板渲染失败", "route", cr.route.Name, "path", r.URL.Path, "err", err)
+	e.recordLog(r, body, logResult{
+		Protocol:        config.ProtocolHTTP,
+		Method:          r.Method,
+		Status:          http.StatusInternalServerError,
+		Matched:         true,
+		RouteID:         cr.route.ID,
+		RouteName:       cr.route.Name,
+		ResponseHeaders: map[string]string{"Content-Type": "application/json; charset=utf-8"},
+		ResponseBody:    string(payload),
+	})
+}
+
+func (e *Engine) recordLog(r *http.Request, requestBody string, result logResult) {
+	protocol := result.Protocol
+	if protocol == "" {
+		protocol = config.ProtocolHTTP
+	}
+	method := result.Method
+	if method == "" {
+		method = r.Method
+	}
+	entry := LogEntry{
+		Protocol:        protocol,
+		Method:          method,
+		Path:            r.URL.Path,
+		Query:           r.URL.RawQuery,
+		RequestHeaders:  flattenHeaders(r.Header),
+		RequestBody:     truncateText(requestBody, maxLogBodyBytes),
+		Status:          result.Status,
+		Matched:         result.Matched,
+		RouteID:         result.RouteID,
+		RouteName:       result.RouteName,
+		ResponseHeaders: result.ResponseHeaders,
+		ResponseBody:    truncateText(result.ResponseBody, maxLogBodyBytes),
+		Event:           result.Event,
+		Message:         truncateText(result.Message, maxLogBodyBytes),
+	}
+	e.logs.Add(entry)
+}
+
+func (e *Engine) recordWSLog(cr *compiledRoute, r *http.Request, event, message string, status int) {
+	entry := LogEntry{
+		Protocol:    config.ProtocolWebSocket,
+		Method:      "WS",
+		Path:        r.URL.Path,
+		Query:       r.URL.RawQuery,
+		Status:      status,
+		Matched:     true,
+		RouteID:     cr.route.ID,
+		RouteName:   cr.route.Name,
+		Event:       event,
+		Message:     truncateText(message, maxLogBodyBytes),
+		RequestBody: "",
+	}
+	if event == "connect" {
+		entry.RequestHeaders = flattenHeaders(r.Header)
+	}
+	e.logs.Add(entry)
+}
+
+func (e *Engine) handleSSE(w http.ResponseWriter, r *http.Request, cr *compiledRoute, params map[string]string, body string, start time.Time) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "当前响应不支持流式推送", http.StatusInternalServerError)
+		return
+	}
+	header := w.Header()
+	header.Set("Content-Type", "text/event-stream; charset=utf-8")
+	header.Set("Cache-Control", "no-cache")
+	header.Set("Connection", "keep-alive")
+	header.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+
+	plan := make([]config.SSEEvent, 0)
+	for _, event := range cr.route.SSE.Events {
+		count := event.Count
+		if count <= 0 {
+			count = 1
+		}
+		for i := 0; i < count; i++ {
+			plan = append(plan, event)
+		}
+	}
+
+	sent := 0
+	summary := ""
+	for idx, event := range plan {
+		if e.isStopped(r) {
+			break
+		}
+		seq := idx + 1
+		data := buildTemplateData(r, params, body, "", seq)
+		idText, errID := tmpl.Render(event.ID, data)
+		eventText, errEvent := tmpl.Render(event.Event, data)
+		payload, errData := tmpl.Render(event.Data, data)
+		if err := firstError(errID, errEvent, errData); err != nil {
+			fmt.Fprintf(w, "event: error\ndata: %s\n\n", strings.ReplaceAll(err.Error(), "\n", " "))
+			flusher.Flush()
+			summary = "SSE 模板渲染失败: " + err.Error()
+			break
+		}
+		writeSSEEvent(w, idText, eventText, payload)
+		flusher.Flush()
+		sent++
+		summary = fmt.Sprintf("已发送 %d 条 SSE 事件，最后一条: %s", sent, payload)
+
+		if idx < len(plan)-1 && event.IntervalMs > 0 {
+			if !sleepWithContext(r.Context(), e.ctx, time.Duration(event.IntervalMs)*time.Millisecond) {
+				break
+			}
+		}
+	}
+
+	e.recordLog(r, body, logResult{
+		Protocol:        config.ProtocolSSE,
+		Method:          r.Method,
+		Status:          http.StatusOK,
+		Matched:         true,
+		RouteID:         cr.route.ID,
+		RouteName:       cr.route.Name,
+		ResponseHeaders: map[string]string{"Content-Type": "text/event-stream; charset=utf-8"},
+		ResponseBody:    summary,
+	})
+}
+
+func firstError(errs ...error) error {
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeSSEEvent(w io.Writer, id, event, data string) {
+	if event != "" {
+		fmt.Fprintf(w, "event: %s\n", sanitizeSSELine(event))
+	}
+	if id != "" {
+		fmt.Fprintf(w, "id: %s\n", sanitizeSSELine(id))
+	}
+	for _, line := range strings.Split(data, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		fmt.Fprintf(w, "data: %s\n", line)
+	}
+	fmt.Fprint(w, "\n")
+}
+
+func sanitizeSSELine(value string) string {
+	value = strings.ReplaceAll(value, "\r", "")
+	return strings.ReplaceAll(value, "\n", " ")
+}
+
+func buildTemplateData(r *http.Request, params map[string]string, body, message string, seq int) tmpl.Data {
+	queryValues := r.URL.Query()
+	query := make(map[string]string, len(queryValues))
+	for key, values := range queryValues {
+		if len(values) > 0 {
+			query[key] = values[0]
+		}
+	}
+	headers := make(map[string]string, len(r.Header))
+	for key, values := range r.Header {
+		headers[key] = strings.Join(values, ", ")
+	}
+	if params == nil {
+		params = map[string]string{}
+	}
+	return tmpl.Data{
+		Method:     r.Method,
+		Path:       r.URL.Path,
+		Query:      query,
+		Headers:    headers,
+		Body:       body,
+		PathParams: params,
+		Message:    message,
+		Seq:        seq,
+		Now:        time.Now(),
+	}
+}
+
+func flattenHeaders(header http.Header) map[string]string {
+	if len(header) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(header))
+	for key, values := range header {
+		out[key] = strings.Join(values, ", ")
+	}
+	return out
+}
+
+const corsAllowMethods = "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD"
+
+func addCORSHeaders(w http.ResponseWriter, r *http.Request) {
+	header := w.Header()
+	header.Set("Access-Control-Allow-Origin", "*")
+	header.Set("Access-Control-Allow-Methods", corsAllowMethods)
+	if requested := r.Header.Get("Access-Control-Request-Headers"); requested != "" {
+		header.Set("Access-Control-Allow-Headers", requested)
+	} else {
+		header.Set("Access-Control-Allow-Headers", "*")
+	}
+	header.Set("Access-Control-Max-Age", "86400")
+}
+
+func isWebSocketUpgrade(r *http.Request) bool {
+	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		return false
+	}
+	return strings.Contains(strings.ToLower(r.Header.Get("Connection")), "upgrade")
+}

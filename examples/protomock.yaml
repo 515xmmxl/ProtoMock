@@ -1,0 +1,97 @@
+# ProtoMock 示例配置
+# 运行：protomock -c examples/protomock.yaml
+version: 1
+
+server:
+  # 监听地址；局域网共享给同事使用时改为 0.0.0.0
+  host: 127.0.0.1
+  # 模拟服务端口：Postman / curl / 浏览器 / WebSocket 客户端请求的端口
+  mock_port: 3000
+  # 管理台端口：浏览器打开管理界面与 /api/* 管理接口
+  admin_port: 3100
+  # 为所有模拟响应附加 CORS 头并自动响应 OPTIONS 预检
+  cors: true
+  tls:
+    # 启用后模拟服务使用 HTTPS / WSS
+    enabled: false
+    # 证书与私钥留空时，启动时自动生成仅用于本地联调的自签证书
+    cert_file: ""
+    key_file: ""
+
+routes:
+  # HTTP：基础 GET 接口，响应体支持模板变量
+  - id: hello
+    name: 示例：Hello
+    protocol: http
+    method: GET
+    path: /api/hello
+    response:
+      status: 200
+      headers:
+        Content-Type: application/json; charset=utf-8
+      delay_ms: 0
+      body: |
+        {"code":0,"message":"hello ProtoMock","time":"{{now "2006-01-02 15:04:05"}}","requestId":"{{uuid}}"}
+
+  # HTTP：路径参数 {id} + 查询参数匹配
+  - id: user-detail
+    name: 示例：用户详情（路径参数）
+    protocol: http
+    method: GET
+    path: /api/users/{id}
+    match:
+      query:
+        verbose: "1"
+    response:
+      status: 200
+      headers:
+        Content-Type: application/json; charset=utf-8
+      body: |
+        {"id":"{{path "id"}}","name":"{{randomString 6}}","role":"admin"}
+
+  # HTTP：POST 请求，匹配请求头与请求体包含关系
+  - id: create-user
+    name: 示例：创建用户（请求头 + 请求体匹配）
+    protocol: http
+    method: POST
+    path: /api/users
+    match:
+      headers:
+        X-Mode: admin
+      body_contains: '"name"'
+    response:
+      status: 201
+      headers:
+        Content-Type: application/json; charset=utf-8
+      body: |
+        {"code":0,"message":"created","echoBody":{{body}}}
+    # 提示：上面 echoBody 直接嵌入原始请求体，仅适合请求体本身为合法 JSON 的场景
+
+  # SSE：配置事件名、数据、间隔与发送次数
+  - id: sse-events
+    name: 示例：SSE 事件流
+    protocol: sse
+    method: GET
+    path: /api/events
+    sse:
+      events:
+        - event: message
+          data: '{"seq": {{seq}}, "time": "{{now "15:04:05"}}"}'
+          interval_ms: 1000
+          count: 5
+
+  # WebSocket：连接后主动推送，收到消息按顺序匹配第一条规则
+  - id: ws-echo
+    name: 示例：WebSocket 回显与 ping/pong
+    protocol: websocket
+    path: /ws
+    websocket:
+      on_connect:
+        - send: |
+            {"type":"welcome","message":"connected to ProtoMock"}
+      on_message:
+        - match: ping
+          send: |
+            {"type":"pong","time":"{{now "15:04:05"}}"}
+        - match: "*"
+          echo: true
