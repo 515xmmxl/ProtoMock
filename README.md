@@ -7,8 +7,8 @@
 - **HTTP / HTTPS**：方法、路径参数 `{id}`、查询参数/请求头/请求体包含匹配、状态码、响应头、延迟、多路由顺序匹配、CORS 预检；响应体支持内联模板或引用本地文件流式返回（`response.body_file`）
 - **WebSocket / WSS**：连接后主动推送、收到消息按规则回复（精确匹配或 `*` 通配）、原样回显、延迟
 - **SSE**：配置事件名、数据、推送间隔与次数，自动 flush 流式输出
-- **项目管理**：一个 ProtoMock 进程可同时运行多个项目，每个项目独立配置监听地址、端口、CORS 与 TLS，路由支持启用/停用；首次启动默认包含“演示项目”及 4 条示例路由
-- **响应模板**：`{{path "id"}}`、`{{query "k"}}`、`{{header "X-Token"}}`、`{{body}}`、`{{uuid}}`、`{{now "15:04:05"}}`、`{{randomInt 1 100}}`、`{{randomString 8}}` 等
+- **项目管理**：一个 ProtoMock 进程可同时运行多个项目，每个项目独立配置监听地址、端口、CORS 与 TLS，路由支持启用/停用；首次启动默认包含“演示项目”及 5 条示例路由
+- **响应模板**：`{{path "id"}}`、`{{query "k"}}`、`{{header "X-Token"}}`、`{{body}}`、`{{json "id"}}`、`{{lookup "fixtures/users.json" "id" "1"}}`、`{{uuid}}`、`{{now "15:04:05"}}`、`{{randomInt 1 100}}`、`{{randomString 8}}` 等，并支持 `with` / `if` / `else` 组合按入参返回不同内容
 - **Web 管理台**：可视化切换项目与编辑路由、查看实时 HTTP/SSE/WebSocket 日志；保存后立即热生效（含端口与 TLS 变更，无需重启）；内置中文使用说明与新版本检查提示
 - **配置即代码**：YAML 项目文件可提交 Git；管理台保存自动写回；旧版 v1 配置自动迁移为项目制 v2；未配置证书时自动生成自签 HTTPS/WSS 证书
 - **开箱即用**：单二进制无运行时依赖，支持 Windows / macOS / Linux 与 Docker
@@ -27,14 +27,14 @@
 | Linux | `ProtoMock_x.y.z_linux_x86_64.tar.gz` / `linux_arm64.tar.gz`、`protomock_*.deb` | 解压运行或 `dpkg -i` 安装 |
 | Docker | `ghcr.io/515xmmxl/protomock:latest` | 多架构（amd64 / arm64）镜像 |
 
-Windows 安装包或绿色版启动后会读取本地配置（不存在时自动在用户配置目录生成示例配置），并在默认浏览器打开管理台；模拟服务默认监听 `127.0.0.1:3000`，管理台默认 `127.0.0.1:3100`。首次启动默认创建“演示项目”，内置 4 条示例路由（HTTP、路径参数、SSE、WebSocket）。
+Windows 安装包或绿色版启动后会读取本地配置（不存在时自动在用户配置目录生成示例配置），并在默认浏览器打开管理台；模拟服务默认监听 `127.0.0.1:3000`，管理台默认 `127.0.0.1:3100`。首次启动默认创建“演示项目”，内置 5 条示例路由（Hello、路径参数查询、POST 请求体参数查询、SSE、WebSocket）。
 
 ### 命令行
 
 ```bash
 protomock                              # 启动服务（当前目录有 protomock.yaml 则使用，否则使用用户配置目录）
 protomock -c ./protomock.yaml          # 指定配置文件
-protomock init -c ./protomock.yaml     # 生成带示例路由的配置文件
+protomock init -c ./protomock.yaml     # 生成带示例路由和 fixtures/users.json 的配置文件
 protomock --mock-port 4000 --admin-port 4100 --open=false
 protomock version
 ```
@@ -51,8 +51,13 @@ protomock version
 # 基础 GET（JSON 响应，内含模板变量）
 curl http://127.0.0.1:3000/api/hello
 
-# 路径参数 + 查询参数匹配
-curl "http://127.0.0.1:3000/api/users/42?verbose=1"
+# 路径参数：根据 id 返回不同用户（1/2/3，其他 id 返回未找到提示）
+curl http://127.0.0.1:3000/api/users/1
+
+# POST 请求体参数查询：JSON 请求体中 id 为 1/2/3 时返回不同用户
+curl -X POST http://127.0.0.1:3000/api/users/query \
+  -H "Content-Type: application/json" \
+  -d '{"id": 2}'
 
 # POST 命中需要请求头与请求体包含 "name"
 curl -X POST http://127.0.0.1:3000/api/users \
@@ -85,7 +90,7 @@ docker run --rm -p 3000:3000 -p 3100:3100 \
 
 ## 配置说明
 
-完整示例见 [examples/protomock.yaml](examples/protomock.yaml)，管理台的“模拟路由”（含项目设置）与“服务设置”页面保存后会写回同一份文件。旧版 `version: 1` 配置（顶层 `server` / `routes`）会在启动或重新加载时自动迁移为项目制 `version: 2`，下次保存时写回 v2 格式。
+完整示例见 [examples/protomock.yaml](examples/protomock.yaml)（示例数据文件见 [examples/fixtures/users.json](examples/fixtures/users.json)），管理台的“模拟路由”（含项目设置）与“服务设置”页面保存后会写回同一份文件。使用 `protomock init` 或首次启动生成配置时，会在配置文件同级目录自动生成示例数据文件 `fixtures/users.json`；旧版 `version: 1` 配置（顶层 `server` / `routes`）会在启动或重新加载时自动迁移为项目制 `version: 2`，下次保存时写回 v2 格式。
 
 ```yaml
 version: 2
@@ -124,7 +129,7 @@ projects:
           delay_ms: 0
           # body_file: fixtures/users.json  # 也可读取本地文件，与 body 二选一
           body: |
-            {"id":"{{path "id"}}","name":"{{randomString 6}}"}
+            {{with lookup "fixtures/users.json" "id" (path "id")}}{{.}}{{else}}{"id":"{{path "id"}}","error":"用户不存在"}{{end}}
 
       - id: sse-events
         name: 事件流
@@ -178,6 +183,8 @@ projects:
 | `{{query "key"}}` | 查询参数第一个值 |
 | `{{header "X-Token"}}` | 请求头（名称不区分大小写） |
 | `{{body}}` | 请求体原文 |
+| `{{json "id"}}` | 请求体 JSON 字段文本值（支持 `user.id` 嵌套路径，缺失或非法 JSON 返回空） |
+| `{{lookup "fixtures/users.json" "id" "1"}}` | 在 JSON 数组数据文件中按字段查找第一条匹配记录并返回其 JSON；未找到返回空；相对路径按配置文件所在目录解析 |
 | `{{message}}` | WebSocket 收到的消息原文 |
 | `{{seq}}` | SSE 事件序号（从 1 开始） |
 | `{{uuid}}` | 随机 UUID v4 |
@@ -187,11 +194,22 @@ projects:
 | `{{randomString 8}}` | 指定长度随机字母数字字符串 |
 | `{{upper "abc"}}` / `{{lower "ABC"}}` | 大小写转换 |
 
+模板基于 Go `text/template`，可用 `with` 配合 `lookup` 按入参查询 JSON 数据文件，未找到时走 `else` 分支：
+
+```gotemplate
+{{with lookup "fixtures/users.json" "id" (path "id")}}{{.}}{{else}}{"id":"{{path "id"}}","error":"用户不存在"}{{end}}
+```
+
+- 数据文件为 JSON 数组，每个元素是一个对象；`lookup` 按指定字段对比字符串值，返回第一条匹配记录的原始 JSON（保留字段顺序）。
+- 字段支持 `profile.name` 这类嵌套路径；也支持按 `{{json "id"}}` 等请求体参数查询。
+- 数据文件修改后下次请求立即生效；文件缺失或不是合法 JSON 数组时返回模板渲染错误。
+- 也支持 `if` / `else` / `eq` 等 Go 模板内置语法按入参返回不同数据；`examples/protomock.yaml` 中的“用户详情（路径参数）”和“POST 按请求体参数查询”已演示 `lookup` 写法。
+
 ## Web 管理台
 
 启动后访问 `http://127.0.0.1:3100`：
 
-- **模拟路由**：左侧切换/新建项目并可进入“项目设置”（名称、监听地址、端口、CORS、TLS）；项目中新增路由后可用开关启用/停用。右侧按协议编辑名称、方法、路径、匹配条件、HTTP 响应 / SSE 事件 / WebSocket 规则；模拟地址支持一键复制；顶部一键保存并立即生效
+- **模拟路由**：左侧切换/新建项目并可进入“项目设置”（名称、监听地址、端口、CORS、TLS）；项目中新增路由后可用开关启用/停用，拖拽左侧手柄调整匹配顺序。右侧按协议编辑名称、方法、路径、匹配条件、HTTP 响应 / SSE 事件 / WebSocket 规则，顶部可复制当前路由、将当前路由移动到其他项目；模拟地址支持一键复制；顶部一键保存并立即生效
 - **请求日志**：实时展示 HTTP、SSE、WebSocket 记录（含所属项目），支持按协议筛选、关键词搜索、分页浏览（每页 50 条）与点击展开请求头/请求体/响应详情；仅保存在内存中，最多保留最近 500 条，重启或清空后释放，不写入磁盘
 - **服务设置**：修改管理台监听地址与端口（保存后自动切换），查看版本、管理台地址、配置文件、各项目模拟地址与快速验证命令，支持从文件重新加载以及配置导入 / 导出（YAML）
 - **使用说明**：内置中文快速上手、项目与路由、模板变量、配置文件示例与常见问题
@@ -277,7 +295,7 @@ packaging/windows/       Inno Setup 安装包脚本
 
 - 路由多响应与状态流转（按次数/顺序返回不同响应）
 - 代理转发与录制回放、OpenAPI / HAR 导入
-- 文件响应、更多内建数据生成器
+- 更多内建数据生成器
 - gRPC、MQTT、TCP/UDP 等协议扩展
 - 可选原生桌面壳（Wails 复用同一套 Web 管理台）
 

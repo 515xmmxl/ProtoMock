@@ -1,6 +1,31 @@
 package config
 
-// Sample 返回一份可直接运行的示例配置：默认演示项目内含 HTTP、SSE 与 WebSocket 四条示例路由。
+import (
+	"os"
+	"path/filepath"
+)
+
+// 示例用户数据文件内容，随示例配置一起生成，供 lookup 模板函数查询。
+const sampleUsersJSON = `[
+  {"id":1,"name":"张三","role":"admin","email":"zhangsan@example.com"},
+  {"id":2,"name":"李四","role":"member","email":"lisi@example.com"},
+  {"id":3,"name":"王五","role":"guest","email":"wangwu@example.com"}
+]
+`
+
+// WriteSampleFixtures 在配置文件所在目录生成示例数据文件 fixtures/users.json。
+func WriteSampleFixtures(configPath string) error {
+	if configPath == "" {
+		return nil
+	}
+	fixturesDir := filepath.Join(filepath.Dir(configPath), "fixtures")
+	if err := os.MkdirAll(fixturesDir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(fixturesDir, "users.json"), []byte(sampleUsersJSON), 0o644)
+}
+
+// Sample 返回一份可直接运行的示例配置：默认演示项目内含 HTTP、POST、SSE 与 WebSocket 五条示例路由。
 func Sample() *Config {
 	cfg := &Config{
 		Version: CurrentVersion,
@@ -36,15 +61,26 @@ func Sample() *Config {
 						Protocol: ProtocolHTTP,
 						Method:   "GET",
 						Path:     "/api/users/{id}",
-						Match: MatchRule{
-							Query: map[string]string{"verbose": "1"},
-						},
 						Response: &HTTPResponse{
 							Status: 200,
 							Headers: map[string]string{
 								"Content-Type": "application/json; charset=utf-8",
 							},
-							Body: `{"id":"{{path "id"}}","name":"{{randomString 6}}","role":"admin"}` + "\n",
+							Body: `{{with lookup "fixtures/users.json" "id" (path "id")}}{{.}}{{else}}{"id":"{{path "id"}}","error":"用户不存在"}{{end}}`,
+						},
+					},
+					{
+						ID:       "query-user",
+						Name:     "示例：POST 按请求体参数查询",
+						Protocol: ProtocolHTTP,
+						Method:   "POST",
+						Path:     "/api/users/query",
+						Response: &HTTPResponse{
+							Status: 200,
+							Headers: map[string]string{
+								"Content-Type": "application/json; charset=utf-8",
+							},
+							Body: `{{with lookup "fixtures/users.json" "id" (json "id")}}{{.}}{{else}}{"id":"{{json "id"}}","error":"用户不存在"}{{end}}`,
 						},
 					},
 					{

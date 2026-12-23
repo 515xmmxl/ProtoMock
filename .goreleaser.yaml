@@ -39,6 +39,7 @@ archives:
       - README.md
       - LICENSE
       - examples/protomock.yaml
+      - examples/fixtures/users.json
 
 checksum:
   name_template: checksums.txt
@@ -59,6 +60,8 @@ nfpms:
       - src: examples/protomock.yaml
         dst: /etc/protomock/protomock.yaml
         type: config
+      - src: examples/fixtures/users.json
+        dst: /etc/protomock/fixtures/users.json
 
 changelog:
   sort: asc

@@ -37,21 +37,31 @@ projects:
           body: |
             {"code":0,"message":"hello ProtoMock","time":"{{now "2006-01-02 15:04:05"}}","requestId":"{{uuid}}"}
 
-      # HTTP：路径参数 {id} + 查询参数匹配
+      # HTTP：路径参数 {id}，通过 lookup 查询 fixtures/users.json 返回对应用户
       - id: user-detail
         name: 示例：用户详情（路径参数）
         protocol: http
         method: GET
         path: /api/users/{id}
-        match:
-          query:
-            verbose: "1"
         response:
           status: 200
           headers:
             Content-Type: application/json; charset=utf-8
           body: |
-            {"id":"{{path "id"}}","name":"{{randomString 6}}","role":"admin"}
+            {{with lookup "fixtures/users.json" "id" (path "id")}}{{.}}{{else}}{"id":"{{path "id"}}","error":"用户不存在"}{{end}}
+
+      # HTTP：POST 请求，根据 JSON 请求体中的 id 字段通过 lookup 查询数据文件
+      - id: query-user
+        name: 示例：POST 按请求体参数查询
+        protocol: http
+        method: POST
+        path: /api/users/query
+        response:
+          status: 200
+          headers:
+            Content-Type: application/json; charset=utf-8
+          body: |
+            {{with lookup "fixtures/users.json" "id" (json "id")}}{{.}}{{else}}{"id":"{{json "id"}}","error":"用户不存在"}{{end}}
 
       # HTTP：POST 请求，匹配请求头与请求体包含关系
       - id: create-user

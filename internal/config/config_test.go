@@ -16,8 +16,8 @@ func TestSampleValid(t *testing.T) {
 		t.Fatalf("示例项目数量 = %d，期望 1", len(cfg.Projects))
 	}
 	project := cfg.Projects[0]
-	if len(project.Routes) != 4 {
-		t.Fatalf("示例路由数量 = %d，期望 4", len(project.Routes))
+	if len(project.Routes) != 5 {
+		t.Fatalf("示例路由数量 = %d，期望 5", len(project.Routes))
 	}
 	for _, protocol := range []string{ProtocolHTTP, ProtocolSSE, ProtocolWebSocket} {
 		found := false
@@ -136,18 +136,18 @@ func TestValidateErrors(t *testing.T) {
 		},
 		{
 			name:   "SSE 非 GET",
-			mutate: func(cfg *Config) { cfg.Projects[0].Routes[2].Method = "POST" },
+			mutate: func(cfg *Config) { cfg.Projects[0].Routes[3].Method = "POST" },
 			want:   "SSE 协议仅支持 GET",
 		},
 		{
 			name:   "SSE 缺少事件",
-			mutate: func(cfg *Config) { cfg.Projects[0].Routes[2].SSE = &SSERule{} },
+			mutate: func(cfg *Config) { cfg.Projects[0].Routes[3].SSE = &SSERule{} },
 			want:   "至少配置一个 sse.events",
 		},
 		{
 			name: "WebSocket 匹配规则缺少行为",
 			mutate: func(cfg *Config) {
-				cfg.Projects[0].Routes[3].WebSocket.OnMessage = []WSMatcher{{Match: "ping"}}
+				cfg.Projects[0].Routes[4].WebSocket.OnMessage = []WSMatcher{{Match: "ping"}}
 			},
 			want: "需要设置 send 或 echo",
 		},

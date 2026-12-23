@@ -13,13 +13,17 @@
         <ol>
           <li>启动 ProtoMock 后会自动打开管理台（默认 <code>http://127.0.0.1:3100</code>）。</li>
           <li>
-            首次启动会生成配置文件 <code>protomock.yaml</code>，并创建“演示项目”（默认
-            <code>http://127.0.0.1:3000</code>），内置 Hello、路径参数、SSE 事件流、WebSocket 回显四条示例路由。
+            首次启动会生成配置文件 <code>protomock.yaml</code> 和示例数据文件 <code>fixtures/users.json</code>，并创建“演示项目”（默认
+            <code>http://127.0.0.1:3000</code>），内置 Hello、用户详情（路径参数）、POST 按请求体参数查询、SSE 事件流、WebSocket
+            回显五条示例路由。
           </li>
           <li>
             在顶部地址栏、路由编辑区或项目设置中点击“复制”即可复制模拟地址，然后在 Postman、curl 或浏览器中直接请求。
           </li>
           <li>示例：<code>curl http://127.0.0.1:3000/api/hello</code></li>
+          <li>
+            POST 查询示例：<code>curl -X POST http://127.0.0.1:3000/api/users/query -H "Content-Type: application/json" -d '{"id": 2}'</code>
+          </li>
         </ol>
       </div>
 
@@ -33,6 +37,10 @@
           <li>管理台默认监听 <code>127.0.0.1:3100</code>，全局只有一套监听配置，在“服务设置”中修改。</li>
           <li>路由按列表顺序依次匹配协议、方法、路径与匹配条件，第一条命中生效；未命中返回 404。</li>
           <li>路由列表右侧的开关用于启用/停用：停用后保留配置但不参与匹配，重新打开并保存即可恢复。</li>
+          <li>
+            路由列表左侧手柄可拖拽调整匹配顺序；路由编辑区顶部“移动到项目…”可将当前路由移动到其他项目（保存并应用后生效）；
+            顶部“复制路由”可快速复制当前路由并插入到其后。
+          </li>
           <li>
             路径模板 <code>/api/users/{id}</code> 中的 <code>{id}</code> 匹配单个路径段，可在响应中通过
             <code>{{path "id"}}</code> 取值。
@@ -94,6 +102,8 @@
             <tr><td><code>{{query "key"}}</code></td><td>查询参数第一个值</td></tr>
             <tr><td><code>{{header "X-Token"}}</code></td><td>请求头（名称不区分大小写）</td></tr>
             <tr><td><code>{{body}}</code></td><td>请求体原文</td></tr>
+            <tr><td><code>{{json "id"}}</code></td><td>请求体 JSON 字段文本值（支持 user.id 嵌套路径）</td></tr>
+            <tr><td><code>{{lookup "fixtures/users.json" "id" "1"}}</code></td><td>在 JSON 数组数据文件中按字段查找第一条匹配记录并返回其 JSON（未找到返回空）</td></tr>
             <tr><td><code>{{message}}</code></td><td>WebSocket 收到的消息原文</td></tr>
             <tr><td><code>{{seq}}</code></td><td>SSE 事件序号（从 1 开始）</td></tr>
             <tr><td><code>{{uuid}}</code></td><td>随机 UUID v4</td></tr>
@@ -104,6 +114,12 @@
             <tr><td><code>{{upper "abc"}}</code> / <code>{{lower "ABC"}}</code></td><td>大小写转换</td></tr>
           </tbody>
         </table>
+        <p class="help-note">
+          模板基于 Go text/template，可用 <code>with</code> 配合 <code>lookup</code> 按入参查询 JSON 数据文件，未找到时走
+          <code>else</code> 分支，例如：<code>{{with lookup "fixtures/users.json" "id" (path "id")}}{{.}}{{else}}{"error":"用户不存在"}{{end}}</code>。
+          lookup 的相对路径按配置文件所在目录解析，数据文件为 JSON 数组，修改后下次请求立即生效；文件缺失或格式非法时返回模板错误。
+          示例路由“用户详情（路径参数）”和“POST 按请求体参数查询”已使用该方式。
+        </p>
       </div>
 
       <div class="card help-card help-wide">

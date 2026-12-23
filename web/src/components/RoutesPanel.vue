@@ -18,6 +18,8 @@ const emit = defineEmits<{
 
 const selectedRouteId = ref('')
 const view = ref<'route' | 'project'>('route')
+const dragRouteId = ref<string | null>(null)
+const dragTarget = ref<{ id: string; position: 'before' | 'after' } | null>(null)
 
 const currentProject = computed<Project | undefined>(
   () => props.config.projects.find((project) => project.id === props.projectId) ?? props.config.projects[0],
@@ -102,15 +104,19 @@ function selectRoute(id: string) {
   view.value = 'route'
 }
 
-function addRoute() {
-  const project = currentProject.value
-  if (!project) return
+function newRouteId(project: Project): string {
   let id = ''
   do {
     id = 'route-' + Math.random().toString(16).slice(2, 10)
   } while (project.routes.some((route) => route.id === id))
+  return id
+}
+
+function addRoute() {
+  const project = currentProject.value
+  if (!project) return
   const route: Route = {
-    id,
+    id: newRouteId(project),
     name: '新路由',
     protocol: 'http',
     method: 'GET',
@@ -128,6 +134,20 @@ function addRoute() {
   view.value = 'route'
 }
 
+function duplicateRoute() {
+  const project = currentProject.value
+  const source = selectedRoute.value
+  if (!project || !source) return
+  const copy = JSON.parse(JSON.stringify(source)) as Route
+  copy.id = newRouteId(project)
+  copy.name = `${source.name || source.path}（副本）`
+  const index = project.routes.findIndex((route) => route.id === source.id)
+  if (index < 0) return
+  project.routes.splice(index + 1, 0, copy)
+  selectedRouteId.value = copy.id
+  view.value = 'route'
+}
+
 function removeRoute() {
   const project = currentProject.value
   if (!project) return
@@ -140,6 +160,72 @@ function removeRoute() {
 
 function toggleRoute(route: Route) {
   route.disabled = !route.disabled
+}
+
+function startRouteDrag(route: Route, event: DragEvent) {
+  dragRouteId.value = route.id
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', route.id)
+  }
+}
+
+function onRouteDragOver(route: Route, event: DragEvent) {
+  if (!dragRouteId.value || dragRouteId.value === route.id) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const position: 'before' | 'after' = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+  if (dragTarget.value?.id !== route.id || dragTarget.value?.position !== position) {
+    dragTarget.value = { id: route.id, position }
+  }
+}
+
+function onRouteDrop(route: Route, event: DragEvent) {
+  event.preventDefault()
+  const dragId = dragRouteId.value
+  const target = dragTarget.value
+  dragRouteId.value = null
+  dragTarget.value = null
+  const project = currentProject.value
+  if (!dragId || !target || !project || dragId === route.id) return
+  const routes = project.routes
+  const fromIndex = routes.findIndex((item) => item.id === dragId)
+  if (fromIndex < 0) return
+  const [moved] = routes.splice(fromIndex, 1)
+  const targetIndex = routes.findIndex((item) => item.id === route.id)
+  if (targetIndex < 0) {
+    routes.splice(fromIndex, 0, moved)
+    return
+  }
+  const insertIndex = target.position === 'before' ? targetIndex : targetIndex + 1
+  routes.splice(insertIndex, 0, moved)
+  selectedRouteId.value = moved.id
+  view.value = 'route'
+}
+
+function endRouteDrag() {
+  dragRouteId.value = null
+  dragTarget.value = null
+}
+
+function moveRouteToProject(targetProjectId: string) {
+  const source = currentProject.value
+  const route = selectedRoute.value
+  const target = props.config.projects.find((project) => project.id === targetProjectId)
+  if (!source || !route || !target || source.id === target.id) return
+  const label = route.name || route.path
+  const targetLabel = target.name || '未命名项目'
+  if (!window.confirm(`确定将路由「${label}」移动到项目「${targetLabel}」？保存并应用后生效。`)) return
+  const index = source.routes.findIndex((item) => item.id === route.id)
+  if (index < 0) return
+  const [moved] = source.routes.splice(index, 1)
+  if (target.routes.some((item) => item.id === moved.id)) {
+    moved.id = newRouteId(target)
+  }
+  target.routes.push(moved)
+  selectedRouteId.value = source.routes[Math.min(index, source.routes.length - 1)]?.id ?? ''
+  view.value = 'route'
 }
 
 function displayProtocol(protocol: string): string {
@@ -164,6 +250,15 @@ function methodLabel(route: Route): string {
         </p>
       </div>
       <div class="panel-actions">
+        <button
+          class="btn ghost"
+          type="button"
+          :disabled="!selectedRoute || view === 'project'"
+          title="复制当前路由并插入到其后"
+          @click="duplicateRoute"
+        >
+          复制路由
+        </button>
         <button
           class="btn ghost danger"
           type="button"
@@ -209,8 +304,26 @@ function methodLabel(route: Route): string {
         <div
           v-for="route in projectRoutes"
           :key="route.id"
-          :class="['route-item', { active: view === 'route' && selectedRoute?.id === route.id, disabled: route.disabled }]"
+          :class="[
+            'route-item',
+            {
+              active: view === 'route' && selectedRoute?.id === route.id,
+              disabled: route.disabled,
+              dragging: dragRouteId === route.id,
+              'drag-over-before': dragTarget?.id === route.id && dragTarget.position === 'before',
+              'drag-over-after': dragTarget?.id === route.id && dragTarget.position === 'after',
+            },
+          ]"
+          @dragover="onRouteDragOver(route, $event)"
+          @drop="onRouteDrop(route, $event)"
         >
+          <span
+            class="route-drag-handle"
+            draggable="true"
+            title="拖拽调整匹配顺序"
+            @dragstart="startRouteDrag(route, $event)"
+            @dragend="endRouteDrag"
+          >⋮⋮</span>
           <button class="route-item-select" type="button" @click="selectRoute(route.id)">
             <span :class="['badge', 'protocol-' + route.protocol]">{{ displayProtocol(route.protocol) }}</span>
             <span class="route-item-main">
@@ -229,7 +342,7 @@ function methodLabel(route: Route): string {
           </button>
         </div>
         <div v-if="projectRoutes.length > 0" class="hint route-list-hint">
-          按列表顺序匹配，第一条命中生效；关闭开关的停用路由保留配置但不参与匹配。
+          按列表顺序匹配，第一条命中生效；拖拽左侧手柄调整顺序，关闭开关的停用路由保留配置但不参与匹配。
         </div>
       </aside>
 
@@ -244,6 +357,8 @@ function methodLabel(route: Route): string {
         :project="currentProject"
         :route="selectedRoute"
         :config-path="configPath"
+        :projects="config.projects"
+        @move="moveRouteToProject"
       />
       <div v-else class="route-editor card empty">请选择或新增一条路由。</div>
     </div>

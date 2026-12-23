@@ -38,7 +38,7 @@ func (e *Engine) handleWebSocket(w http.ResponseWriter, r *http.Request, project
 		if outbound.DelayMs > 0 && !sleepWithContext(r.Context(), e.ctx, time.Duration(outbound.DelayMs)*time.Millisecond) {
 			return
 		}
-		text, renderErr := tmpl.Render(outbound.Send, buildTemplateData(r, params, body, "", 0))
+		text, renderErr := tmpl.Render(outbound.Send, e.buildTemplateData(r, params, body, "", 0))
 		if renderErr != nil {
 			slog.Warn("WebSocket 连接消息模板渲染失败", "route", cr.route.Name, "err", renderErr)
 			continue
@@ -71,7 +71,7 @@ func (e *Engine) handleWebSocket(w http.ResponseWriter, r *http.Request, project
 				e.recordWSLog(project, cr, r, "send", text, 0)
 			}
 			if rule.Send != "" {
-				rendered, renderErr := tmpl.Render(rule.Send, buildTemplateData(r, params, body, text, 0))
+				rendered, renderErr := tmpl.Render(rule.Send, e.buildTemplateData(r, params, body, text, 0))
 				if renderErr != nil {
 					slog.Warn("WebSocket 消息模板渲染失败", "route", cr.route.Name, "err", renderErr)
 					break

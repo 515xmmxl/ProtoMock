@@ -72,7 +72,10 @@ func newInitCmd() *cobra.Command {
 			if err := config.Save(path, config.Sample()); err != nil {
 				return err
 			}
-			fmt.Printf("已生成示例配置: %s\n运行 protomock -c %s 启动服务\n", path, path)
+			if err := config.WriteSampleFixtures(path); err != nil {
+				return fmt.Errorf("生成示例数据文件失败: %w", err)
+			}
+			fmt.Printf("已生成示例配置与示例数据: %s（数据目录 fixtures/users.json）\n运行 protomock -c %s 启动服务\n", path, path)
 			return nil
 		},
 	}
@@ -176,7 +179,10 @@ func loadOrCreateConfig(path string) (*config.Config, error) {
 			if saveErr := config.Save(path, cfg); saveErr != nil {
 				return nil, fmt.Errorf("生成示例配置失败: %w", saveErr)
 			}
-			fmt.Printf("未找到配置文件，已生成示例配置: %s\n", path)
+			if fixtureErr := config.WriteSampleFixtures(path); fixtureErr != nil {
+				return nil, fmt.Errorf("生成示例数据文件失败: %w", fixtureErr)
+			}
+			fmt.Printf("未找到配置文件，已生成示例配置与示例数据: %s\n", path)
 			return cfg, nil
 		}
 		return nil, fmt.Errorf("读取配置文件 %s 失败: %w", path, err)

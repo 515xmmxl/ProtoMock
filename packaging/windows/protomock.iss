@@ -38,6 +38,7 @@ Name: "{userappdata}\ProtoMock"
 [Files]
 Source: "{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\examples\protomock.yaml"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\examples\fixtures\users.json"; DestDir: "{app}\fixtures"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 

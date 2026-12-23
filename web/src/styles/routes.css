@@ -53,6 +53,7 @@
 }
 
 .route-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -60,6 +61,49 @@
   border: 1px solid transparent;
   border-radius: 9px;
   transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.route-item.dragging {
+  opacity: 0.45;
+}
+
+.route-item.drag-over-before::before,
+.route-item.drag-over-after::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent-hover);
+  pointer-events: none;
+}
+
+.route-item.drag-over-before::before {
+  top: -3px;
+}
+
+.route-item.drag-over-after::after {
+  bottom: -3px;
+}
+
+.route-drag-handle {
+  flex-shrink: 0;
+  padding: 10px 0 10px 7px;
+  color: var(--muted);
+  cursor: grab;
+  user-select: none;
+  font-size: 12px;
+  letter-spacing: -2px;
+  line-height: 1;
+}
+
+.route-drag-handle:hover {
+  color: var(--text);
+}
+
+.route-drag-handle:active {
+  cursor: grabbing;
 }
 
 .route-item:hover {
@@ -164,6 +208,34 @@
 .route-editor {
   padding: 20px;
   min-width: 0;
+}
+
+.route-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px dashed var(--border);
+}
+
+.route-toolbar-hint {
+  font-size: 12px;
+}
+
+.move-route-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.move-route-control select {
+  width: auto;
+  min-width: 150px;
+  padding: 5px 8px;
+  font-size: 12px;
 }
 
 .project-editor-head {

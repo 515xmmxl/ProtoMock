@@ -8,6 +8,11 @@ const props = defineProps<{
   project: Project
   route: Route
   configPath: string
+  projects: Project[]
+}>()
+
+const emit = defineEmits<{
+  move: [targetProjectId: string]
 }>()
 
 const methods = ['*', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
@@ -19,6 +24,21 @@ const configDir = computed(() => {
   if (!value) return ''
   return value.replace(/[\\/][^\\/]+$/, '')
 })
+const otherProjects = computed(() => props.projects.filter((project) => project.id !== props.project.id))
+const moveTargetId = ref('')
+
+watch(
+  () => props.project.id,
+  () => {
+    moveTargetId.value = ''
+  },
+)
+
+function moveToProject() {
+  if (!moveTargetId.value) return
+  emit('move', moveTargetId.value)
+  moveTargetId.value = ''
+}
 
 const copied = ref(false)
 let copyTimer: number | undefined
@@ -127,6 +147,19 @@ function removeSSEEvent(index: number) {
 
 <template>
   <div class="route-editor card">
+    <div class="route-toolbar">
+      <span class="muted route-toolbar-hint">左侧列表可拖拽手柄调整匹配顺序，第一条命中生效。</span>
+      <div v-if="otherProjects.length > 0" class="move-route-control">
+        <select v-model="moveTargetId" aria-label="选择目标项目">
+          <option value="">移动到项目…</option>
+          <option v-for="item in otherProjects" :key="item.id" :value="item.id">
+            {{ item.name || '未命名项目' }}
+          </option>
+        </select>
+        <button class="btn ghost small" type="button" :disabled="!moveTargetId" @click="moveToProject">移动</button>
+      </div>
+    </div>
+
     <div class="field-row">
       <label class="field grow">
         <span>名称</span>

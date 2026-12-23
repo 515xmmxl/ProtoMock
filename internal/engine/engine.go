@@ -283,16 +283,20 @@ func (e *Engine) projectStatuses() []projectStatus {
 	return list
 }
 
+// configDir 返回配置文件所在目录；未关联配置文件时以当前工作目录为基准。
+func (e *Engine) configDir() string {
+	if e.cfgPath == "" {
+		return "."
+	}
+	return filepath.Dir(e.cfgPath)
+}
+
 // responseFilePath 将响应文件路径解析为本地路径；相对路径以配置文件所在目录为基准。
 func (e *Engine) responseFilePath(bodyFile string) string {
 	if filepath.IsAbs(bodyFile) {
 		return filepath.Clean(bodyFile)
 	}
-	base := "."
-	if e.cfgPath != "" {
-		base = filepath.Dir(e.cfgPath)
-	}
-	return filepath.Clean(filepath.Join(base, bodyFile))
+	return filepath.Clean(filepath.Join(e.configDir(), bodyFile))
 }
 
 func buildURL(useTLS bool, configuredHost string, addr net.Addr) string {

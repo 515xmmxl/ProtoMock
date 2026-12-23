@@ -111,7 +111,7 @@ func (e *Engine) handleHTTP(w http.ResponseWriter, r *http.Request, project *com
 		return
 	}
 
-	data := buildTemplateData(r, params, body, "", 0)
+	data := e.buildTemplateData(r, params, body, "", 0)
 	headers, err := renderResponseHeaders(resp.Headers, data)
 	if err != nil {
 		e.writeRenderError(w, r, project, cr, body, start, err)
@@ -375,7 +375,7 @@ func (e *Engine) handleSSE(w http.ResponseWriter, r *http.Request, project *comp
 			break
 		}
 		seq := idx + 1
-		data := buildTemplateData(r, params, body, "", seq)
+		data := e.buildTemplateData(r, params, body, "", seq)
 		idText, errID := tmpl.Render(event.ID, data)
 		eventText, errEvent := tmpl.Render(event.Event, data)
 		payload, errData := tmpl.Render(event.Data, data)
@@ -437,7 +437,7 @@ func sanitizeSSELine(value string) string {
 	return strings.ReplaceAll(value, "\n", " ")
 }
 
-func buildTemplateData(r *http.Request, params map[string]string, body, message string, seq int) tmpl.Data {
+func (e *Engine) buildTemplateData(r *http.Request, params map[string]string, body, message string, seq int) tmpl.Data {
 	queryValues := r.URL.Query()
 	query := make(map[string]string, len(queryValues))
 	for key, values := range queryValues {
@@ -462,6 +462,7 @@ func buildTemplateData(r *http.Request, params map[string]string, body, message 
 		Message:    message,
 		Seq:        seq,
 		Now:        time.Now(),
+		BaseDir:    e.configDir(),
 	}
 }
 

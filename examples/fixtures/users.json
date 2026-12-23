@@ -1,0 +1,5 @@
+[
+  {"id": 1, "name": "张三", "role": "admin", "email": "zhangsan@example.com"},
+  {"id": 2, "name": "李四", "role": "member", "email": "lisi@example.com"},
+  {"id": 3, "name": "王五", "role": "guest", "email": "wangwu@example.com"}
+]
