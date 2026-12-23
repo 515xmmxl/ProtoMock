@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"time"
 
@@ -74,7 +75,7 @@ func (e *Engine) UpdateConfig(next *config.Config, persist bool) (*UpdateResult,
 	}
 
 	result := &UpdateResult{
-		Warnings: []string{},
+		Warnings: e.missingResponseFileWarnings(next),
 		AdminURL: e.AdminURL(),
 	}
 	if adminChange != nil {
@@ -178,6 +179,30 @@ func (e *Engine) rollbackProjectListeners(oldProjects []config.Project) {
 	for _, ps := range startList {
 		e.serveProject(ps)
 	}
+}
+
+// missingResponseFileWarnings 返回引用文件缺失或不可读的启用路由警告，不阻止配置保存。
+func (e *Engine) missingResponseFileWarnings(cfg *config.Config) []string {
+	warnings := make([]string, 0)
+	for i := range cfg.Projects {
+		project := &cfg.Projects[i]
+		for j := range project.Routes {
+			route := &project.Routes[j]
+			if route.Disabled || route.Protocol != config.ProtocolHTTP || route.Response == nil || route.Response.BodyFile == "" {
+				continue
+			}
+			info, err := os.Stat(e.responseFilePath(route.Response.BodyFile))
+			if err == nil && !info.IsDir() {
+				continue
+			}
+			name := route.Name
+			if name == "" {
+				name = route.Path
+			}
+			warnings = append(warnings, fmt.Sprintf("项目 %q 路由 %q 的响应文件不存在或不可读: %s", project.Name, name, route.Response.BodyFile))
+		}
+	}
+	return warnings
 }
 
 type adminRebind struct {

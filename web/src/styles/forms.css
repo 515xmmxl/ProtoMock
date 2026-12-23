@@ -122,6 +122,36 @@ textarea.code {
   font-size: 11px;
 }
 
+.segmented {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: rgba(8, 13, 25, 0.5);
+}
+
+.segmented-btn {
+  padding: 5px 12px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.segmented-btn:hover {
+  color: var(--text);
+}
+
+.segmented-btn.active {
+  background: var(--accent-soft);
+  color: #c7d2fe;
+  font-weight: 600;
+}
+
 .field > span .lock-hint {
   margin-left: 4px;
   font-style: normal;

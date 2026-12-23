@@ -22,6 +22,7 @@ export interface HTTPResponse {
   headers?: Record<string, string>
   delay_ms?: number
   body: string
+  body_file?: string
 }
 
 export interface SSEEvent {

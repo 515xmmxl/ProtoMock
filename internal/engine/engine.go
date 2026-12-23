@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -280,6 +281,18 @@ func (e *Engine) projectStatuses() []projectStatus {
 		list = append(list, item)
 	}
 	return list
+}
+
+// responseFilePath 将响应文件路径解析为本地路径；相对路径以配置文件所在目录为基准。
+func (e *Engine) responseFilePath(bodyFile string) string {
+	if filepath.IsAbs(bodyFile) {
+		return filepath.Clean(bodyFile)
+	}
+	base := "."
+	if e.cfgPath != "" {
+		base = filepath.Dir(e.cfgPath)
+	}
+	return filepath.Clean(filepath.Join(base, bodyFile))
 }
 
 func buildURL(useTLS bool, configuredHost string, addr net.Addr) string {

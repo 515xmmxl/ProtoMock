@@ -132,6 +132,9 @@ func validateProjectRoutes(project *Project, projectLabel string) error {
 			if route.Response.DelayMs < 0 {
 				return fmt.Errorf("%s 的 delay_ms 不能为负数", label)
 			}
+			if route.Response.BodyFile != "" && strings.TrimSpace(route.Response.Body) != "" {
+				return fmt.Errorf("%s 的 response.body 与 response.body_file 不能同时配置", label)
+			}
 		case ProtocolSSE:
 			if route.Method != "GET" {
 				return fmt.Errorf("%s 的 SSE 协议仅支持 GET 方法", label)

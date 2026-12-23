@@ -337,6 +337,7 @@ onMounted(() => {
           v-show="activeTab === 'routes'"
           v-model:project-id="currentProjectId"
           :config="config"
+          :config-path="health?.config_path ?? ''"
           :saving="saving"
           @save="saveConfig"
         />

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { Project, Route } from '../types'
 import { copyText, projectBaseURL } from '../utils'
 import KeyValueEditor from './KeyValueEditor.vue'
@@ -7,15 +7,51 @@ import KeyValueEditor from './KeyValueEditor.vue'
 const props = defineProps<{
   project: Project
   route: Route
+  configPath: string
 }>()
 
 const methods = ['*', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 
 const mockBaseURL = computed(() => projectBaseURL(props.project))
 const fullMockURL = computed(() => mockBaseURL.value + pathPreview(props.route.path))
+const configDir = computed(() => {
+  const value = props.configPath.trim()
+  if (!value) return ''
+  return value.replace(/[\\/][^\\/]+$/, '')
+})
 
 const copied = ref(false)
 let copyTimer: number | undefined
+
+const bodyMode = ref<'inline' | 'file'>('inline')
+let inlineBodyCache = ''
+
+watch(
+  () => props.route,
+  (route) => {
+    bodyMode.value = route.response?.body_file ? 'file' : 'inline'
+    inlineBodyCache = ''
+  },
+  { immediate: true },
+)
+
+function setBodyMode(mode: 'inline' | 'file') {
+  const response = props.route.response
+  if (!response || bodyMode.value === mode) return
+  if (mode === 'file') {
+    if (response.body.trim() !== '') {
+      if (!window.confirm('切换到本地文件模式会清空当前内联响应体，确定继续吗？')) return
+      inlineBodyCache = response.body
+      response.body = ''
+    }
+    bodyMode.value = 'file'
+    return
+  }
+  response.body_file = ''
+  if (inlineBodyCache && !response.body) response.body = inlineBodyCache
+  inlineBodyCache = ''
+  bodyMode.value = 'inline'
+}
 
 function pathPreview(path: string): string {
   return path.replace(/\{[^}]+\}/g, '1')
@@ -163,18 +199,53 @@ function removeSSEEvent(index: number) {
         </label>
       </div>
       <div class="field">
-        <span>响应头（Content-Type 留空时默认 application/json）</span>
+        <span>响应头（Content-Type 留空时默认 application/json；文件模式按扩展名推断）</span>
         <KeyValueEditor v-model="route.response.headers" key-placeholder="Header 名称" value-placeholder="Header 值" />
       </div>
-      <label class="field">
-        <span>响应体</span>
-        <textarea v-model="route.response.body" class="code" rows="13" spellcheck="false"></textarea>
-      </label>
-      <div class="hint" v-pre>
-        模板变量：<code>{{path "id"}}</code> <code>{{query "key"}}</code> <code>{{header "X-Token"}}</code>
-        <code>{{body}}</code> <code>{{uuid}}</code> <code>{{now "15:04:05"}}</code>
-        <code>{{timestamp}}</code> <code>{{randomInt 1 100}}</code> <code>{{randomString 8}}</code>
+      <div class="field">
+        <span>响应体来源</span>
+        <div class="segmented">
+          <button
+            type="button"
+            :class="['segmented-btn', { active: bodyMode === 'inline' }]"
+            @click="setBodyMode('inline')"
+          >
+            内联文本
+          </button>
+          <button
+            type="button"
+            :class="['segmented-btn', { active: bodyMode === 'file' }]"
+            @click="setBodyMode('file')"
+          >
+            本地文件
+          </button>
+        </div>
       </div>
+      <template v-if="bodyMode === 'file'">
+        <label class="field">
+          <span>响应文件路径（相对于配置文件所在目录，或绝对路径）</span>
+          <input v-model="route.response.body_file" placeholder="例如 fixtures/users.json" spellcheck="false" />
+        </label>
+        <div class="hint">
+          当前配置文件目录：<code>{{ configDir || '-' }}</code>。填写相对路径时会在此目录下查找，例如
+          <code>fixtures/users.json</code>。
+        </div>
+        <div class="hint">
+          文件内容将原样流式返回，不做模板渲染；修改文件后下次请求立即生效，无需重新保存。未在响应头中设置
+          Content-Type 时按文件扩展名推断。
+        </div>
+      </template>
+      <template v-else>
+        <label class="field">
+          <span>响应体</span>
+          <textarea v-model="route.response.body" class="code" rows="13" spellcheck="false"></textarea>
+        </label>
+        <div class="hint" v-pre>
+          模板变量：<code>{{path "id"}}</code> <code>{{query "key"}}</code> <code>{{header "X-Token"}}</code>
+          <code>{{body}}</code> <code>{{uuid}}</code> <code>{{now "15:04:05"}}</code>
+          <code>{{timestamp}}</code> <code>{{randomInt 1 100}}</code> <code>{{randomString 8}}</code>
+        </div>
+      </template>
     </template>
 
     <template v-if="route.protocol === 'sse' && route.sse">

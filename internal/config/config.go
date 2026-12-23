@@ -74,10 +74,11 @@ type MatchRule struct {
 }
 
 type HTTPResponse struct {
-	Status  int               `json:"status" yaml:"status"`
-	Headers map[string]string `json:"headers,omitempty" yaml:"headers,omitempty"`
-	DelayMs int               `json:"delay_ms,omitempty" yaml:"delay_ms,omitempty"`
-	Body    string            `json:"body" yaml:"body"`
+	Status   int               `json:"status" yaml:"status"`
+	Headers  map[string]string `json:"headers,omitempty" yaml:"headers,omitempty"`
+	DelayMs  int               `json:"delay_ms,omitempty" yaml:"delay_ms,omitempty"`
+	Body     string            `json:"body" yaml:"body"`
+	BodyFile string            `json:"body_file,omitempty" yaml:"body_file,omitempty"`
 }
 
 type SSERule struct {
@@ -172,6 +173,7 @@ func normalizeRoute(route *Route) {
 		if route.Response.Status == 0 {
 			route.Response.Status = 200
 		}
+		route.Response.BodyFile = strings.TrimSpace(route.Response.BodyFile)
 	case ProtocolSSE:
 		if route.Method == "" {
 			route.Method = "GET"

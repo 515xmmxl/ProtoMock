@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from '../api'
 import type { Health, LogEntry } from '../types'
 
@@ -18,6 +18,8 @@ const filterOptions = [
 ]
 const search = ref('')
 const expandedId = ref<number | null>(null)
+const pageSize = 50
+const currentPage = ref(1)
 let source: EventSource | null = null
 
 const filteredLogs = computed(() => {
@@ -32,6 +34,27 @@ const filteredLogs = computed(() => {
     return haystack.includes(keyword)
   })
 })
+
+const pageCount = computed(() => Math.max(1, Math.ceil(filteredLogs.value.length / pageSize)))
+const displayPage = computed(() => Math.min(currentPage.value, pageCount.value))
+const pagedLogs = computed(() => {
+  const start = (displayPage.value - 1) * pageSize
+  return filteredLogs.value.slice(start, start + pageSize)
+})
+
+watch([protocolFilter, search], () => {
+  currentPage.value = 1
+  expandedId.value = null
+})
+
+watch(pageCount, (count) => {
+  if (currentPage.value > count) currentPage.value = count
+})
+
+function goToPage(page: number) {
+  currentPage.value = Math.min(Math.max(1, page), pageCount.value)
+  expandedId.value = null
+}
 
 async function loadLogs() {
   loading.value = true
@@ -75,6 +98,7 @@ async function clearLogs() {
     await api.clearLogs()
     logs.value = []
     expandedId.value = null
+    currentPage.value = 1
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)
   }
@@ -160,7 +184,7 @@ onBeforeUnmount(() => {
       <div>
         <h2>请求日志</h2>
         <p class="muted">
-          实时查看模拟服务的 HTTP、SSE 与 WebSocket 交互；点击任意一行展开请求与响应详情。
+          实时查看模拟服务的 HTTP、SSE 与 WebSocket 交互；仅保留最近 500 条（内存中，重启后清空），每页显示 50 条，点击任意一行展开详情。
         </p>
       </div>
       <div class="panel-actions">
@@ -213,7 +237,7 @@ onBeforeUnmount(() => {
           </tr>
         </thead>
         <tbody>
-          <template v-for="entry in filteredLogs" :key="entry.id">
+          <template v-for="entry in pagedLogs" :key="entry.id">
             <tr
               :class="['log-row', { expanded: expandedId === entry.id, unmatched: !entry.matched }]"
               @click="toggleExpand(entry.id)"
@@ -277,6 +301,23 @@ onBeforeUnmount(() => {
           </template>
         </tbody>
       </table>
+    </div>
+
+    <div v-if="filteredLogs.length > pageSize" class="card log-pagination">
+      <span class="muted">每页 {{ pageSize }} 条 · 第 {{ displayPage }} / {{ pageCount }} 页</span>
+      <div class="pagination-actions">
+        <button class="btn ghost small" type="button" :disabled="displayPage <= 1" @click="goToPage(displayPage - 1)">
+          上一页
+        </button>
+        <button
+          class="btn ghost small"
+          type="button"
+          :disabled="displayPage >= pageCount"
+          @click="goToPage(displayPage + 1)"
+        >
+          下一页
+        </button>
+      </div>
     </div>
   </section>
 </template>

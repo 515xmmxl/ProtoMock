@@ -6,6 +6,7 @@ import RouteEditor from './RouteEditor.vue'
 
 const props = defineProps<{
   config: Config
+  configPath: string
   saving: boolean
   projectId: string
 }>()
@@ -238,7 +239,12 @@ function methodLabel(route: Route): string {
         :project-count="config.projects.length"
         @delete="removeProject"
       />
-      <RouteEditor v-else-if="selectedRoute && currentProject" :project="currentProject" :route="selectedRoute" />
+      <RouteEditor
+        v-else-if="selectedRoute && currentProject"
+        :project="currentProject"
+        :route="selectedRoute"
+        :config-path="configPath"
+      />
       <div v-else class="route-editor card empty">请选择或新增一条路由。</div>
     </div>
   </section>
