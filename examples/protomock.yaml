@@ -103,6 +103,10 @@ projects:
           on_connect:
             - send: |
                 {"type":"welcome","message":"connected to ProtoMock"}
+            # 周期定时推送示例：取消注释后每秒推送一次，次数 0 表示持续推送到连接断开
+            # - interval_ms: 1000
+            #   count: 0
+            #   send: '{"seq": {{seq}}, "time": "{{now "15:04:05"}}"}'
           on_message:
             - match: ping
               send: |

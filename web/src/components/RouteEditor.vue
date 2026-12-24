@@ -17,7 +17,10 @@ const emit = defineEmits<{
 
 const methods = ['*', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 
-const mockBaseURL = computed(() => projectBaseURL(props.project))
+const mockBaseURL = computed(() => {
+  const baseURL = projectBaseURL(props.project)
+  return props.route.protocol === 'websocket' ? baseURL.replace(/^http/, 'ws') : baseURL
+})
 const fullMockURL = computed(() => mockBaseURL.value + pathPreview(props.route.path))
 const configDir = computed(() => {
   const value = props.configPath.trim()
@@ -119,7 +122,7 @@ function ensureWebSocket(): NonNullable<Route['websocket']> | undefined {
 }
 
 function addConnectMessage() {
-  ensureWebSocket()?.on_connect!.push({ delay_ms: 0, send: '{"type":"hello"}' })
+  ensureWebSocket()?.on_connect!.push({ delay_ms: 0, interval_ms: 0, count: 1, send: '{"type":"hello"}' })
 }
 
 function removeConnectMessage(index: number) {
@@ -319,16 +322,28 @@ function removeSSEEvent(index: number) {
             <span>延迟 (ms)</span>
             <input v-model.number="item.delay_ms" type="number" min="0" />
           </label>
-          <label class="field grow">
-            <span>推送内容</span>
-            <input v-model="item.send" spellcheck="false" />
+          <label class="field interval-field">
+            <span>间隔 (ms)</span>
+            <input v-model.number="item.interval_ms" type="number" min="0" placeholder="0=单次" />
+          </label>
+          <label class="field count-field">
+            <span>次数</span>
+            <input v-model.number="item.count" type="number" min="0" placeholder="0=持续" />
           </label>
           <button class="btn ghost danger small" type="button" @click="removeConnectMessage(index)">删除</button>
         </div>
+        <label class="field">
+          <span v-pre>推送内容（支持模板，{{seq}} 为主动推送序号）</span>
+          <textarea v-model="item.send" class="code" rows="3" spellcheck="false"></textarea>
+        </label>
       </div>
       <button class="btn ghost" type="button" @click="addConnectMessage">+ 添加连接消息</button>
+      <div class="hint">
+        间隔为 0 时仅在延迟后发送一次；间隔大于 0 时首次按延迟发送（延迟为 0 立即发），之后每隔指定间隔推送，
+        次数为 0 或留空表示持续推送到连接断开。周期推送在后台独立执行，不会阻塞客户端消息回复。
+      </div>
 
-      <span class="sub-label spaced">收到客户端消息时（按顺序仅应用第一条命中规则）</span>
+      <span class="sub-label spaced">收到客户端消息时（按顺序仅应用第一条命中规则；删空则不回复）</span>
       <div v-for="(rule, index) in route.websocket.on_message || []" :key="'rule-' + index" class="sub-card">
         <div class="field-row">
           <label class="field grow">
@@ -346,14 +361,15 @@ function removeSSEEvent(index: number) {
           <button class="btn ghost danger small" type="button" @click="removeMessageRule(index)">删除</button>
         </div>
         <label class="field">
-          <span v-pre>回复内容（支持模板，{{message}} 为收到的消息）</span>
+          <span v-pre>回复内容（支持模板，{{message}} 为收到的消息，{{seq}} 为回复序号）</span>
           <textarea v-model="rule.send" class="code" rows="3" spellcheck="false"></textarea>
         </label>
       </div>
       <button class="btn ghost" type="button" @click="addMessageRule">+ 添加响应规则</button>
       <div class="hint" v-pre>
-        消息模板可用：<code>{{message}}</code> <code>{{path "id"}}</code> <code>{{query "key"}}</code>
-        <code>{{uuid}}</code> <code>{{now "15:04:05"}}</code> <code>{{randomString 8}}</code>。
+        消息模板可用：<code>{{seq}}</code>（从 1 递增） <code>{{message}}</code> <code>{{path "id"}}</code>
+        <code>{{query "key"}}</code> <code>{{timestamp}}</code> <code>{{now "15:04:05"}}</code>
+        <code>{{uuid}}</code> <code>{{randomInt 1 100}}</code> <code>{{randomString 8}}</code>。
       </div>
     </template>
   </div>

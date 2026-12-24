@@ -5,7 +5,7 @@
 ## 功能特性
 
 - **HTTP / HTTPS**：方法、路径参数 `{id}`、查询参数/请求头/请求体包含匹配、状态码、响应头、延迟、多路由顺序匹配、CORS 预检；响应体支持内联模板或引用本地文件流式返回（`response.body_file`）
-- **WebSocket / WSS**：连接后主动推送、收到消息按规则回复（精确匹配或 `*` 通配）、原样回显、延迟
+- **WebSocket / WSS**：连接后主动推送与周期定时推送（支持次数上限或持续推送）、收到消息按规则回复（精确匹配或 `*` 通配）、原样回显、延迟、递增序号与时间模板
 - **SSE**：配置事件名、数据、推送间隔与次数，自动 flush 流式输出
 - **项目管理**：一个 ProtoMock 进程可同时运行多个项目，每个项目独立配置监听地址、端口、CORS 与 TLS，路由支持启用/停用；首次启动默认包含“演示项目”及 5 条示例路由
 - **响应模板**：`{{path "id"}}`、`{{query "k"}}`、`{{header "X-Token"}}`、`{{body}}`、`{{json "id"}}`、`{{lookup "fixtures/users.json" "id" "1"}}`、`{{uuid}}`、`{{now "15:04:05"}}`、`{{randomInt 1 100}}`、`{{randomString 8}}` 等，并支持 `with` / `if` / `else` 组合按入参返回不同内容
@@ -149,9 +149,13 @@ projects:
         protocol: websocket
         path: /ws
         websocket:
-          on_connect:                        # 连接建立后主动推送
+          on_connect:                        # 连接建立后主动推送（支持单次延迟或周期定时推送）
             - delay_ms: 0
               send: '{"type":"welcome"}'
+            - interval_ms: 1000              # 大于 0 时启用周期推送；为 0 时仅延迟发送一次
+              delay_ms: 0                    # 周期推送的首次延迟（0 表示立即发第一条），后续每隔 interval_ms 发送
+              count: 0                       # 推送次数，0 表示持续推送到连接断开
+              send: '{"seq":{{seq}},"time":"{{now "15:04:05"}}"}'
           on_message:                        # 收到消息后按顺序匹配，仅应用第一条
             - match: ping                    # 精确匹配文本，* 表示任意消息
               delay_ms: 0
@@ -171,7 +175,7 @@ projects:
 - **响应头模板**：响应头的值同样支持模板变量；响应体非空且未设置 `Content-Type` 时默认 `application/json; charset=utf-8`。
 - **文件响应**：`response.body_file` 可指定本地文件，内容原样流式返回且不参与模板渲染；相对路径按配置文件所在目录解析，也支持绝对路径；与 `response.body` 不能同时配置；未设置 `Content-Type` 时按扩展名推断；修改文件后下次请求立即生效；文件缺失时保存/导入会返回警告，请求返回明确的 500 错误。
 - **SSE**：`count` 缺省为 1，`interval_ms` 缺省为 0（立即发送下一条）；事件 `data`、`event`、`id` 均支持模板。
-- **WebSocket**：未配置 `on_message` 时默认原样回显任意消息；`on_message` 中每条规则必须提供 `send` 或 `echo`；只应用第一条命中的规则。
+- **WebSocket**：模拟地址为 `ws://`（开启 TLS 为 `wss://`）。`on_connect` 中 `interval_ms` 为 0 时按 `delay_ms` 延迟发送一次；`interval_ms > 0` 时周期推送，`count` 为 0 表示持续推送到连接断开，周期推送在后台独立运行，不阻塞客户端消息处理。省略 `on_message` 字段时默认原样回显任意消息；显式配置 `on_message: []` 表示不回复客户端消息；规则中必须提供 `send` 或 `echo`，只应用第一条命中的规则。
 - **保存与热生效**：管理台修改路由、匹配条件、启停状态、CORS、项目监听地址/端口或 TLS 后保存立即生效并写回 YAML（含监听器热重绑与失败回滚），无需重启进程；管理台自身的监听地址/端口变更也会自动切换并提示页面跳转。“从文件重新加载”会丢弃未保存修改，重新读取磁盘上的 YAML 并应用。
 - **HTTPS / WSS**：按项目启用 `tls.enabled: true` 且未提供证书时，启动或保存时生成自签证书（含 `localhost`、`127.0.0.1`），客户端需忽略证书校验；正式环境建议配置 `cert_file` / `key_file`。
 
@@ -186,7 +190,7 @@ projects:
 | `{{json "id"}}` | 请求体 JSON 字段文本值（支持 `user.id` 嵌套路径，缺失或非法 JSON 返回空） |
 | `{{lookup "fixtures/users.json" "id" "1"}}` | 在 JSON 数组数据文件中按字段查找第一条匹配记录并返回其 JSON；未找到返回空；相对路径按配置文件所在目录解析 |
 | `{{message}}` | WebSocket 收到的消息原文 |
-| `{{seq}}` | SSE 事件序号（从 1 开始） |
+| `{{seq}}` | SSE 事件序号，或 WebSocket 主动推送 / 回复序号（各自按当前连接从 1 开始递增） |
 | `{{uuid}}` | 随机 UUID v4 |
 | `{{timestamp}}` | 当前 Unix 时间戳（秒） |
 | `{{now}}` / `{{now "2006-01-02 15:04:05"}}` | 当前时间，默认 RFC3339，支持 Go 时间格式 |

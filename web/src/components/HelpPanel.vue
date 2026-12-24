@@ -82,8 +82,8 @@
             <strong>SSE</strong>：仅支持 GET；配置事件名、数据、间隔与次数，访问路径即建立 <code>text/event-stream</code> 流并逐条推送。
           </li>
           <li>
-            <strong>WebSocket</strong>：支持连接后主动推送、收到消息按顺序匹配第一条规则回复（精确匹配或 <code>*</code> 通配）、
-            回显原消息与延迟。
+            <strong>WebSocket</strong>：支持连接后主动推送与周期定时推送（间隔、次数可配，次数 0 持续推送）、收到消息按顺序匹配第一条规则回复（精确匹配或
+            <code>*</code> 通配，删空规则则不回复）、回显原消息与延迟；模拟地址为 <code>ws://</code>（开启 TLS 为 <code>wss://</code>）。
           </li>
         </ul>
       </div>
@@ -105,7 +105,7 @@
             <tr><td><code>{{json "id"}}</code></td><td>请求体 JSON 字段文本值（支持 user.id 嵌套路径）</td></tr>
             <tr><td><code>{{lookup "fixtures/users.json" "id" "1"}}</code></td><td>在 JSON 数组数据文件中按字段查找第一条匹配记录并返回其 JSON（未找到返回空）</td></tr>
             <tr><td><code>{{message}}</code></td><td>WebSocket 收到的消息原文</td></tr>
-            <tr><td><code>{{seq}}</code></td><td>SSE 事件序号（从 1 开始）</td></tr>
+            <tr><td><code>{{seq}}</code></td><td>SSE 事件序号，或 WebSocket 主动推送 / 回复序号（各自从 1 开始递增）</td></tr>
             <tr><td><code>{{uuid}}</code></td><td>随机 UUID v4</td></tr>
             <tr><td><code>{{timestamp}}</code></td><td>当前 Unix 时间戳（秒）</td></tr>
             <tr><td><code>{{now}}</code> / <code>{{now "2006-01-02 15:04:05"}}</code></td><td>当前时间，默认 RFC3339，支持 Go 时间格式</td></tr>

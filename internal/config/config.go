@@ -95,12 +95,17 @@ type SSEEvent struct {
 
 type WebSocketRule struct {
 	OnConnect []WSOutbound `json:"on_connect,omitempty" yaml:"on_connect,omitempty"`
-	OnMessage []WSMatcher  `json:"on_message,omitempty" yaml:"on_message,omitempty"`
+	// OnMessage 为 nil 时默认回显；显式空数组表示不回复客户端消息，因此不加 omitempty 以保证保存后语义不变。
+	OnMessage []WSMatcher `json:"on_message" yaml:"on_message"`
 }
 
+// WSOutbound 描述服务端主动推送：IntervalMs 为 0 时按 DelayMs 延迟发送一次；
+// IntervalMs 大于 0 时按周期推送，Count 为 0 表示不限次数直到连接断开。
 type WSOutbound struct {
-	DelayMs int    `json:"delay_ms,omitempty" yaml:"delay_ms,omitempty"`
-	Send    string `json:"send" yaml:"send"`
+	DelayMs    int    `json:"delay_ms,omitempty" yaml:"delay_ms,omitempty"`
+	IntervalMs int    `json:"interval_ms,omitempty" yaml:"interval_ms,omitempty"`
+	Count      int    `json:"count,omitempty" yaml:"count,omitempty"`
+	Send       string `json:"send" yaml:"send"`
 }
 
 type WSMatcher struct {
@@ -194,8 +199,8 @@ func normalizeRoute(route *Route) {
 		if route.WebSocket == nil {
 			route.WebSocket = &WebSocketRule{}
 		}
-		if len(route.WebSocket.OnMessage) == 0 {
-			// 未配置消息规则时默认原样回显，便于快速验证连通性
+		if route.WebSocket.OnMessage == nil {
+			// 未配置消息规则（nil）时默认原样回显；显式空数组 [] 表示不回复客户端消息
 			route.WebSocket.OnMessage = []WSMatcher{{Match: "*", Echo: true}}
 		}
 	}

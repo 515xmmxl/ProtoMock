@@ -39,6 +39,8 @@ export interface SSERule {
 
 export interface WSOutbound {
   delay_ms?: number
+  interval_ms?: number
+  count?: number
   send: string
 }
 

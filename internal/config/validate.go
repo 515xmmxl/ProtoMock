@@ -162,6 +162,12 @@ func validateProjectRoutes(project *Project, projectLabel string) error {
 				if route.WebSocket.OnConnect[j].DelayMs < 0 {
 					return fmt.Errorf("%s 的 websocket.on_connect[%d].delay_ms 不能为负数", label, j)
 				}
+				if route.WebSocket.OnConnect[j].IntervalMs < 0 {
+					return fmt.Errorf("%s 的 websocket.on_connect[%d].interval_ms 不能为负数", label, j)
+				}
+				if route.WebSocket.OnConnect[j].Count < 0 {
+					return fmt.Errorf("%s 的 websocket.on_connect[%d].count 不能为负数", label, j)
+				}
 			}
 			for j := range route.WebSocket.OnMessage {
 				rule := &route.WebSocket.OnMessage[j]
