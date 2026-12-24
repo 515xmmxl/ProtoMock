@@ -40,6 +40,34 @@ func Sample() *Config {
 				Host:     "127.0.0.1",
 				MockPort: 3000,
 				CORS:     true,
+				MQTT: &MQTTConfig{
+					Enabled: false,
+					Port:    1883,
+					OnConnect: []MQTTPushRule{
+						{
+							Topic:      "device/demo/status",
+							IntervalMs: 1000,
+							Count:      0,
+							Payload:    `{"seq":{{seq}},"time":"{{now "15:04:05"}}"}`,
+						},
+					},
+					OnSubscribe: []MQTTSubscribeRule{
+						{
+							Match:      "device/+/telemetry",
+							Topic:      "{{topic}}",
+							IntervalMs: 1000,
+							Count:      0,
+							Payload:    `{"seq":{{seq}},"value":{{randomInt 1 100}}}`,
+						},
+					},
+					OnPublish: []MQTTPublishRule{
+						{
+							Match:   "device/+/cmd",
+							Topic:   "{{topic}}/ack",
+							Payload: `{"ok":true,"cmd":"{{json "cmd"}}","time":"{{now "15:04:05"}}"}`,
+						},
+					},
+				},
 				Routes: []Route{
 					{
 						ID:       "hello",

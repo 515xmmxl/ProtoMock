@@ -15,6 +15,7 @@ const filterOptions = [
   { value: 'http', label: 'HTTP' },
   { value: 'sse', label: 'SSE' },
   { value: 'websocket', label: 'WS' },
+  { value: 'mqtt', label: 'MQTT' },
 ]
 const search = ref('')
 const expandedId = ref<number | null>(null)
@@ -127,6 +128,10 @@ function eventLabel(event?: string): string {
       return '接收'
     case 'send':
       return '发送'
+    case 'subscribe':
+      return '订阅'
+    case 'unsubscribe':
+      return '退订'
     case 'close':
       return '关闭'
     default:
@@ -134,16 +139,25 @@ function eventLabel(event?: string): string {
   }
 }
 
+function isEventProtocol(protocol: string): boolean {
+  return protocol === 'websocket' || protocol === 'mqtt'
+}
+
 function statusText(entry: LogEntry): string {
   if (entry.protocol === 'websocket') {
     if (entry.event === 'connect') return '101'
     return eventLabel(entry.event)
   }
+  if (entry.protocol === 'mqtt') return eventLabel(entry.event)
   return entry.status ? String(entry.status) : '-'
 }
 
 function rowSummary(entry: LogEntry): string {
   if (entry.protocol === 'websocket') return entry.message || ''
+  if (entry.protocol === 'mqtt') {
+    if (entry.path && entry.message) return `${entry.path} · ${entry.message}`
+    return entry.path || entry.message || ''
+  }
   return entry.path
 }
 
@@ -184,7 +198,7 @@ onBeforeUnmount(() => {
       <div>
         <h2>请求日志</h2>
         <p class="muted">
-          实时查看模拟服务的 HTTP、SSE 与 WebSocket 交互；仅保留最近 500 条（内存中，重启后清空），每页显示 50 条，点击任意一行展开详情。
+          实时查看模拟服务的 HTTP、SSE、WebSocket 与 MQTT 交互；仅保留最近 500 条（内存中，重启后清空），每页显示 50 条，点击任意一行展开详情。
         </p>
       </div>
       <div class="panel-actions">
@@ -216,10 +230,11 @@ onBeforeUnmount(() => {
     <div class="card logs-table-wrap">
       <div v-if="loading" class="empty">加载日志中...</div>
       <div v-else-if="filteredLogs.length === 0" class="empty">
-        暂无日志。用 Postman、curl、浏览器或 WebSocket 客户端请求模拟地址后，这里会实时出现记录。
+        暂无日志。用 Postman、curl、浏览器、WebSocket 或 MQTT 客户端请求模拟地址后，这里会实时出现记录。
         <div v-if="health?.projects && health.projects.length > 0" class="hint">
           <div v-for="project in health.projects" :key="project.id">
             {{ project.name }}：<code>{{ project.mock_url }}</code>
+            <template v-if="project.mqtt_url"> / <code>{{ project.mqtt_url }}</code></template>
           </div>
         </div>
       </div>
@@ -248,7 +263,7 @@ onBeforeUnmount(() => {
                 <span :class="['badge', 'protocol-' + entry.protocol]">{{ protocolLabel(entry.protocol) }}</span>
               </td>
               <td class="mono">
-                <template v-if="entry.protocol === 'websocket'">
+                <template v-if="isEventProtocol(entry.protocol)">
                   <span class="event-label">{{ eventLabel(entry.event) }}</span>
                 </template>
                 <template v-else>{{ entry.method }}</template>
@@ -258,7 +273,15 @@ onBeforeUnmount(() => {
                 <span
                   :class="[
                     'status',
-                    entry.protocol === 'websocket' ? 'ws' : !entry.matched || (entry.status || 0) >= 500 ? 'bad' : (entry.status || 0) >= 400 ? 'warn' : 'ok',
+                    entry.protocol === 'websocket'
+                      ? 'ws'
+                      : entry.protocol === 'mqtt'
+                        ? 'mqtt'
+                        : !entry.matched || (entry.status || 0) >= 500
+                          ? 'bad'
+                          : (entry.status || 0) >= 400
+                            ? 'warn'
+                            : 'ok',
                   ]"
                 >
                   {{ statusText(entry) }}
@@ -282,8 +305,12 @@ onBeforeUnmount(() => {
                     <h4>请求体</h4>
                     <pre>{{ entry.request_body }}</pre>
                   </div>
+                  <div v-if="entry.protocol === 'mqtt' && entry.path" class="detail-block">
+                    <h4>主题</h4>
+                    <pre>{{ entry.path }}</pre>
+                  </div>
                   <div v-if="entry.message" class="detail-block">
-                    <h4>WebSocket 消息</h4>
+                    <h4>{{ entry.protocol === 'mqtt' ? '消息 / 载荷' : 'WebSocket 消息' }}</h4>
                     <pre>{{ entry.message }}</pre>
                   </div>
                   <div v-if="entry.response_headers" class="detail-block">

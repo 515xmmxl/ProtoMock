@@ -23,6 +23,7 @@ type compiledProject struct {
 	name   string
 	routes []*compiledRoute
 	cors   bool
+	mqtt   *config.MQTTConfig
 }
 
 type runtimeState struct {
@@ -32,15 +33,19 @@ type runtimeState struct {
 }
 
 type projectBinding struct {
-	host string
-	port int
-	tls  config.TLSConfig
+	host        string
+	port        int
+	tls         config.TLSConfig
+	mqttEnabled bool
+	mqttPort    int
 }
 
 type projectServer struct {
 	listener net.Listener
 	server   *http.Server
 	url      string
+	mqtt     *mqttRuntime
+	mqttURL  string
 	binding  projectBinding
 }
 
@@ -68,6 +73,7 @@ type projectStatus struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	MockURL string `json:"mock_url"`
+	MQTTURL string `json:"mqtt_url,omitempty"`
 }
 
 func New(cfgPath string, cfg *config.Config, version string) (*Engine, error) {
@@ -111,6 +117,7 @@ func compileRuntime(cfg *config.Config) (*runtimeState, error) {
 			name:   project.Name,
 			routes: routes,
 			cors:   project.CORS,
+			mqtt:   project.MQTT,
 		}
 		order = append(order, project.ID)
 	}
@@ -128,7 +135,7 @@ func (e *Engine) Start() error {
 		ps, err := e.newProjectServer(project.ID, project.Name, projectBindingFor(project))
 		if err != nil {
 			for _, created := range servers {
-				_ = created.server.Close()
+				created.closeNow()
 			}
 			return err
 		}
@@ -139,7 +146,7 @@ func (e *Engine) Start() error {
 	adminListener, err := net.Listen("tcp", adminAddr)
 	if err != nil {
 		for _, created := range servers {
-			_ = created.server.Close()
+			created.closeNow()
 		}
 		return fmt.Errorf("监听管理台端口失败（%s）: %w", adminAddr, err)
 	}
@@ -166,11 +173,12 @@ func (e *Engine) newProjectServer(projectID, projectName string, binding project
 	if err != nil {
 		return nil, fmt.Errorf("监听项目 %q 端口失败（%s）: %w", projectName, addr, err)
 	}
+	var tlsConfig *tls.Config
 	if binding.tls.Enabled {
-		tlsConfig, tlsErr := buildTLSConfig(binding.tls)
-		if tlsErr != nil {
+		tlsConfig, err = buildTLSConfig(binding.tls)
+		if err != nil {
 			_ = listener.Close()
-			return nil, fmt.Errorf("项目 %q 初始化 TLS 失败: %w", projectName, tlsErr)
+			return nil, fmt.Errorf("项目 %q 初始化 TLS 失败: %w", projectName, err)
 		}
 		listener = tls.NewListener(listener, tlsConfig)
 	}
@@ -180,16 +188,31 @@ func (e *Engine) newProjectServer(projectID, projectName string, binding project
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	return &projectServer{
+	ps := &projectServer{
 		listener: listener,
 		server:   server,
 		url:      buildURL(binding.tls.Enabled, binding.host, listener.Addr()),
 		binding:  binding,
-	}, nil
+	}
+	if binding.mqttEnabled {
+		runtime, mqttErr := newMQTTRuntime(e, projectID, binding.host, binding.mqttPort, tlsConfig)
+		if mqttErr != nil {
+			_ = listener.Close()
+			return nil, fmt.Errorf("项目 %q 的 MQTT 服务初始化失败（%s）: %w", projectName, net.JoinHostPort(binding.host, strconv.Itoa(binding.mqttPort)), mqttErr)
+		}
+		ps.mqtt = runtime
+		ps.mqttURL = buildMQTTURL(binding.tls.Enabled, binding.host, binding.mqttPort)
+	}
+	return ps, nil
 }
 
 func projectBindingFor(project *config.Project) projectBinding {
-	return projectBinding{host: project.Host, port: project.MockPort, tls: project.TLS}
+	binding := projectBinding{host: project.Host, port: project.MockPort, tls: project.TLS}
+	if project.MQTT != nil && project.MQTT.Enabled {
+		binding.mqttEnabled = true
+		binding.mqttPort = project.MQTT.Port
+	}
+	return binding
 }
 
 func (e *Engine) serveProject(ps *projectServer) {
@@ -198,6 +221,34 @@ func (e *Engine) serveProject(ps *projectServer) {
 			slog.Error("模拟服务异常退出", "url", ps.url, "err", err)
 		}
 	}()
+	if ps.mqtt != nil {
+		if err := ps.mqtt.start(); err != nil {
+			slog.Error("MQTT 模拟服务异常退出", "url", ps.mqttURL, "err", err)
+			_ = ps.mqtt.close()
+		}
+	}
+}
+
+// shutdown 优雅关闭项目的 HTTP 模拟服务与 MQTT Broker。
+func (ps *projectServer) shutdown(ctx context.Context) error {
+	var errs []error
+	if ps.mqtt != nil {
+		if err := ps.mqtt.close(); err != nil {
+			errs = append(errs, fmt.Errorf("关闭 MQTT 服务失败: %w", err))
+		}
+	}
+	if err := ps.server.Shutdown(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("关闭模拟服务失败: %w", err))
+	}
+	return errors.Join(errs...)
+}
+
+// closeNow 用于启动失败或热重绑回滚场景，立即关闭已创建的监听与 Broker。
+func (ps *projectServer) closeNow() {
+	if ps.mqtt != nil {
+		_ = ps.mqtt.close()
+	}
+	_ = ps.server.Close()
 }
 
 func (e *Engine) serveAdmin(server *http.Server, listener net.Listener) {
@@ -219,8 +270,8 @@ func (e *Engine) Stop(ctx context.Context) error {
 
 	var errs []error
 	for _, ps := range servers {
-		if err := ps.server.Shutdown(ctx); err != nil {
-			errs = append(errs, fmt.Errorf("关闭模拟服务失败: %w", err))
+		if err := ps.shutdown(ctx); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	if admin != nil {
@@ -277,6 +328,7 @@ func (e *Engine) projectStatuses() []projectStatus {
 		}
 		if ps, ok := e.projectServers[id]; ok {
 			item.MockURL = ps.url
+			item.MQTTURL = ps.mqttURL
 		}
 		list = append(list, item)
 	}
@@ -324,6 +376,18 @@ func buildURLForAddr(useTLS bool, configuredHost, addrHost, addrPort string) str
 		return scheme + "://" + host
 	}
 	return scheme + "://" + net.JoinHostPort(host, addrPort)
+}
+
+func buildMQTTURL(useTLS bool, configuredHost string, port int) string {
+	scheme := "mqtt"
+	if useTLS {
+		scheme = "mqtts"
+	}
+	host := configuredHost
+	if host == "" || host == "0.0.0.0" || host == "::" || host == "[::]" {
+		host = "127.0.0.1"
+	}
+	return scheme + "://" + net.JoinHostPort(host, strconv.Itoa(port))
 }
 
 func (e *Engine) isStopped(r *http.Request) bool {

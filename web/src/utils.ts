@@ -10,13 +10,24 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
-// 按项目配置拼接模拟服务的基础地址；通配监听地址在本地访问时展示为 127.0.0.1
+// 通配监听地址在本地访问时展示为 127.0.0.1，IPv6 地址补全方括号
+function displayHost(project: Project): string {
+  const rawHost = (project.host || '').trim()
+  if (!rawHost || rawHost === '0.0.0.0' || rawHost === '::' || rawHost === '[::]') {
+    return '127.0.0.1'
+  }
+  return rawHost.includes(':') && !rawHost.startsWith('[') ? `[${rawHost}]` : rawHost
+}
+
+// 按项目配置拼接模拟服务的基础地址
 export function projectBaseURL(project: Project): string {
   const scheme = project.tls?.enabled ? 'https' : 'http'
-  const rawHost = (project.host || '').trim()
-  let host = '127.0.0.1'
-  if (rawHost && rawHost !== '0.0.0.0' && rawHost !== '::' && rawHost !== '[::]') {
-    host = rawHost.includes(':') && !rawHost.startsWith('[') ? `[${rawHost}]` : rawHost
-  }
-  return `${scheme}://${host}:${project.mock_port}`
+  return `${scheme}://${displayHost(project)}:${project.mock_port}`
+}
+
+// 按项目配置拼接 MQTT Broker 地址；开启 TLS 时为 mqtts
+export function projectMQTTURL(project: Project): string {
+  const scheme = project.tls?.enabled ? 'mqtts' : 'mqtt'
+  const port = project.mqtt?.port || 1883
+  return `${scheme}://${displayHost(project)}:${port}`
 }

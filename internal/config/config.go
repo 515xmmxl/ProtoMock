@@ -17,6 +17,7 @@ const (
 	ProtocolHTTP      = "http"
 	ProtocolSSE       = "sse"
 	ProtocolWebSocket = "websocket"
+	ProtocolMQTT      = "mqtt"
 
 	CurrentVersion = 2
 
@@ -39,13 +40,14 @@ type AdminConfig struct {
 }
 
 type Project struct {
-	ID       string    `json:"id" yaml:"id"`
-	Name     string    `json:"name" yaml:"name"`
-	Host     string    `json:"host" yaml:"host"`
-	MockPort int       `json:"mock_port" yaml:"mock_port"`
-	CORS     bool      `json:"cors" yaml:"cors"`
-	TLS      TLSConfig `json:"tls" yaml:"tls"`
-	Routes   []Route   `json:"routes" yaml:"routes"`
+	ID       string      `json:"id" yaml:"id"`
+	Name     string      `json:"name" yaml:"name"`
+	Host     string      `json:"host" yaml:"host"`
+	MockPort int         `json:"mock_port" yaml:"mock_port"`
+	CORS     bool        `json:"cors" yaml:"cors"`
+	TLS      TLSConfig   `json:"tls" yaml:"tls"`
+	MQTT     *MQTTConfig `json:"mqtt,omitempty" yaml:"mqtt,omitempty"`
+	Routes   []Route     `json:"routes" yaml:"routes"`
 }
 
 type TLSConfig struct {
@@ -148,6 +150,7 @@ func Normalize(cfg *Config) {
 		if project.Name == "" {
 			project.Name = "未命名项目"
 		}
+		normalizeMQTT(project)
 		for j := range project.Routes {
 			normalizeRoute(&project.Routes[j])
 		}

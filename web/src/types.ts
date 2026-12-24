@@ -1,4 +1,5 @@
-export type Protocol = 'http' | 'sse' | 'websocket'
+export type RouteProtocol = 'http' | 'sse' | 'websocket'
+export type Protocol = RouteProtocol | 'mqtt'
 
 export interface TLSConfig {
   enabled: boolean
@@ -56,10 +57,48 @@ export interface WebSocketRule {
   on_message?: WSMatcher[]
 }
 
+export interface MQTTPushRule {
+  topic: string
+  qos?: number
+  retain?: boolean
+  delay_ms?: number
+  interval_ms?: number
+  count?: number
+  payload: string
+}
+
+export interface MQTTSubscribeRule {
+  match: string
+  topic: string
+  qos?: number
+  retain?: boolean
+  delay_ms?: number
+  interval_ms?: number
+  count?: number
+  payload: string
+}
+
+export interface MQTTPublishRule {
+  match: string
+  payload_contains?: string
+  topic: string
+  qos?: number
+  retain?: boolean
+  payload: string
+}
+
+export interface MQTTConfig {
+  enabled: boolean
+  port: number
+  on_connect?: MQTTPushRule[]
+  on_subscribe?: MQTTSubscribeRule[]
+  on_publish?: MQTTPublishRule[]
+}
+
 export interface Route {
   id: string
   name: string
-  protocol: Protocol
+  protocol: RouteProtocol
   method?: string
   path: string
   disabled?: boolean
@@ -76,6 +115,7 @@ export interface Project {
   mock_port: number
   cors: boolean
   tls: TLSConfig
+  mqtt?: MQTTConfig
   routes: Route[]
 }
 
@@ -89,6 +129,7 @@ export interface HealthProject {
   id: string
   name: string
   mock_url: string
+  mqtt_url?: string
 }
 
 export interface Health {

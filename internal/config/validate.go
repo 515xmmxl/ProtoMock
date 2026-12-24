@@ -71,6 +71,21 @@ func Validate(cfg *Config) error {
 			host:  project.Host,
 			port:  project.MockPort,
 		})
+		if err := validateMQTT(project.MQTT, label); err != nil {
+			return err
+		}
+		if project.MQTT != nil && project.MQTT.Enabled {
+			for _, earlier := range endpoints {
+				if listenConflict(earlier.host, earlier.port, project.Host, project.MQTT.Port) {
+					return fmt.Errorf("项目 %q 的 MQTT 服务监听地址 %s:%d 与%s冲突", label, project.Host, project.MQTT.Port, earlier.label)
+				}
+			}
+			endpoints = append(endpoints, listenEndpoint{
+				label: fmt.Sprintf("项目 %q 的 MQTT 服务", label),
+				host:  project.Host,
+				port:  project.MQTT.Port,
+			})
+		}
 		if err := validateProjectRoutes(project, label); err != nil {
 			return err
 		}

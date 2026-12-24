@@ -26,6 +26,6 @@ COPY --from=build /out/protomock /usr/local/bin/protomock
 USER protomock
 WORKDIR /data
 ENV TZ=Asia/Shanghai
-EXPOSE 3000 3100
+EXPOSE 3000 3100 1883
 ENTRYPOINT ["protomock"]
 CMD ["--config", "/data/protomock.yaml", "--open=false"]

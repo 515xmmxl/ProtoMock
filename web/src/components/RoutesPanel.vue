@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { Config, Project, Route } from '../types'
+import MQTTEditor from './MQTTEditor.vue'
 import ProjectEditor from './ProjectEditor.vue'
 import RouteEditor from './RouteEditor.vue'
 
@@ -17,7 +18,7 @@ const emit = defineEmits<{
 }>()
 
 const selectedRouteId = ref('')
-const view = ref<'route' | 'project'>('route')
+const view = ref<'route' | 'project' | 'mqtt'>('route')
 const dragRouteId = ref<string | null>(null)
 const dragTarget = ref<{ id: string; position: 'before' | 'after' } | null>(null)
 
@@ -60,6 +61,10 @@ function selectProject(event: Event) {
 
 function openProjectSettings() {
   view.value = 'project'
+}
+
+function openMQTT() {
+  view.value = 'mqtt'
 }
 
 function nextMockPort(): number {
@@ -253,7 +258,7 @@ function methodLabel(route: Route): string {
         <button
           class="btn ghost"
           type="button"
-          :disabled="!selectedRoute || view === 'project'"
+          :disabled="!selectedRoute || view !== 'route'"
           title="复制当前路由并插入到其后"
           @click="duplicateRoute"
         >
@@ -262,7 +267,7 @@ function methodLabel(route: Route): string {
         <button
           class="btn ghost danger"
           type="button"
-          :disabled="!selectedRoute || view === 'project'"
+          :disabled="!selectedRoute || view !== 'route'"
           @click="removeRoute"
         >
           删除路由
@@ -295,6 +300,22 @@ function methodLabel(route: Route): string {
             <button class="btn ghost small" type="button" @click="addProject">+ 新建项目</button>
           </div>
         </div>
+
+        <button
+          :class="['mqtt-entry', { active: view === 'mqtt' }]"
+          type="button"
+          title="编辑当前项目的 MQTT Broker 与推送规则"
+          @click="openMQTT"
+        >
+          <span class="badge protocol-mqtt">MQTT</span>
+          <span class="route-item-main">
+            <span class="route-item-name">MQTT 服务</span>
+            <span class="route-item-path">
+              <b>{{ currentProject?.mqtt?.enabled ? '已启用' : '未启用' }}</b>
+              :{{ currentProject?.mqtt?.port || 1883 }}
+            </span>
+          </span>
+        </button>
 
         <div class="route-list-head">
           <span>路由列表（{{ projectRoutes.length }}）</span>
@@ -346,8 +367,9 @@ function methodLabel(route: Route): string {
         </div>
       </aside>
 
+      <MQTTEditor v-if="view === 'mqtt' && currentProject" :project="currentProject" />
       <ProjectEditor
-        v-if="view === 'project' && currentProject"
+        v-else-if="view === 'project' && currentProject"
         :project="currentProject"
         :project-count="config.projects.length"
         @delete="removeProject"

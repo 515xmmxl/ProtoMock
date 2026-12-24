@@ -23,6 +23,8 @@ type Data struct {
 	Body       string
 	PathParams map[string]string
 	Message    string
+	Topic      string
+	Payload    string
 	Seq        int
 	Now        time.Time
 	BaseDir    string
@@ -52,6 +54,8 @@ func Render(source string, data Data) (string, error) {
 			return lookupJSONFile(data.BaseDir, file, field, value)
 		},
 		"message":      func() string { return data.Message },
+		"topic":        func() string { return data.Topic },
+		"payload":      func() string { return data.Payload },
 		"seq":          func() int { return data.Seq },
 		"timestamp":    func() int64 { return now.Unix() },
 		"now":          func(layout ...string) string { return formatNow(now, layout...) },

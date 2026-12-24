@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { Config, Health } from '../types'
-import { projectBaseURL } from '../utils'
+import { projectBaseURL, projectMQTTURL } from '../utils'
 
 const props = defineProps<{
   config: Config
@@ -36,6 +36,11 @@ const firstProjectURL = computed(() => {
 })
 
 const firstProjectWSURL = computed(() => firstProjectURL.value.replace(/^http/, 'ws'))
+const firstProjectMQTTEnabled = computed(() => Boolean(props.config.projects[0]?.mqtt?.enabled))
+const firstProjectMQTTURL = computed(() => {
+  const project = props.config.projects[0]
+  return project ? projectMQTTURL(project) : 'mqtt://127.0.0.1:1883'
+})
 </script>
 
 <template>
@@ -84,9 +89,12 @@ const firstProjectWSURL = computed(() => firstProjectURL.value.replace(/^http/, 
         <div v-for="project in config.projects" :key="project.id" class="project-address-row">
           <span class="project-address-name">{{ project.name || '未命名项目' }}</span>
           <code>{{ projectBaseURL(project) }}</code>
+          <code v-if="project.mqtt?.enabled">{{ projectMQTTURL(project) }}</code>
           <span class="muted">{{ project.routes.length }} 条路由</span>
         </div>
-        <div class="hint">项目监听地址、端口、CORS 与 TLS 请在“模拟路由 → 项目设置”里按项目修改。</div>
+        <div class="hint">
+          项目监听地址、端口、CORS 与 TLS 请在“模拟路由 → 项目设置”里按项目修改；MQTT 端口与规则在“模拟路由 → MQTT 服务”中配置。
+        </div>
 
         <div class="section-title">配置导入 / 导出</div>
         <div class="config-io-actions">
@@ -122,6 +130,10 @@ const firstProjectWSURL = computed(() => firstProjectURL.value.replace(/^http/, 
           <pre>curl {{ firstProjectURL }}/api/hello</pre>
           <span class="sub-label">WebSocket</span>
           <pre>{{ firstProjectWSURL }}/ws</pre>
+          <template v-if="firstProjectMQTTEnabled">
+            <span class="sub-label">MQTT</span>
+            <pre>{{ firstProjectMQTTURL }}</pre>
+          </template>
         </div>
         <div class="hint" v-pre>
           响应模板可用：<code>{{path "id"}}</code> <code>{{query "key"}}</code>

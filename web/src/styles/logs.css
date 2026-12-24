@@ -150,6 +150,11 @@
   color: #d8b4fe;
 }
 
+.status.mqtt {
+  background: rgba(52, 211, 153, 0.14);
+  color: #6ee7b7;
+}
+
 .detail-row td {
   background: rgba(5, 9, 18, 0.55);
   padding: 14px 18px;

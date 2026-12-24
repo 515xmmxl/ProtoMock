@@ -114,7 +114,7 @@ func (e *Engine) applyProjectListeners(desired []config.Project) ([]*projectServ
 		toClose = append(toClose, ps)
 	}
 	for _, ps := range toClose {
-		_ = ps.server.Close()
+		ps.closeNow()
 	}
 
 	created := make(map[string]*projectServer, len(desired))
@@ -127,7 +127,7 @@ func (e *Engine) applyProjectListeners(desired []config.Project) ([]*projectServ
 		ps, err := e.newProjectServer(project.ID, project.Name, projectBindingFor(project))
 		if err != nil {
 			for _, unstarted := range created {
-				_ = unstarted.server.Close()
+				unstarted.closeNow()
 			}
 			e.restoreProjectServers(kept, stopped)
 			return nil, err

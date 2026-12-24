@@ -15,11 +15,35 @@ projects:
     mock_port: 3000        # 项目模拟端口，不同项目之间不能冲突
     cors: true             # 为该项目所有模拟响应附加 CORS 头并自动响应 OPTIONS 预检
     tls:
-      # 启用后该项目的模拟服务使用 HTTPS / WSS
+      # 启用后该项目的模拟服务使用 HTTPS / WSS / MQTTS
       enabled: false
       # 证书与私钥留空时，启动时自动生成仅用于本地联调的自签证书
       cert_file: ""
       key_file: ""
+    # MQTT：可选的项目级内嵌 Broker，默认未启用；开启后客户端可连接 mqtt://host:1883
+    mqtt:
+      enabled: false
+      port: 1883
+      on_connect:
+        - topic: device/demo/status
+          qos: 0
+          delay_ms: 0
+          interval_ms: 1000
+          count: 0
+          payload: '{"seq":{{seq}},"time":"{{now "15:04:05"}}"}'
+      on_subscribe:
+        - match: device/+/telemetry
+          topic: '{{topic}}'
+          qos: 0
+          delay_ms: 0
+          interval_ms: 1000
+          count: 0
+          payload: '{"seq":{{seq}},"value":{{randomInt 1 100}}}'
+      on_publish:
+        - match: device/+/cmd
+          topic: '{{topic}}/ack'
+          qos: 0
+          payload: '{"ok":true,"cmd":"{{json "cmd"}}","time":"{{now "15:04:05"}}"}'
     routes:
       # HTTP：基础 GET 接口，响应体支持模板变量
       - id: hello

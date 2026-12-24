@@ -207,6 +207,12 @@ a {
   color: #d8b4fe;
 }
 
+.protocol-mqtt {
+  background: rgba(52, 211, 153, 0.14);
+  border-color: rgba(52, 211, 153, 0.4);
+  color: #6ee7b7;
+}
+
 /* 滚动条 */
 ::-webkit-scrollbar {
   width: 9px;

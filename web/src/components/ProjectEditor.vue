@@ -87,7 +87,7 @@ function removeProject() {
     <div class="section-title">HTTPS / WSS</div>
     <label class="checkbox-field standalone">
       <input v-model="project.tls.enabled" type="checkbox" />
-      <span>启用 TLS（当前项目的模拟服务使用 HTTPS/WSS）</span>
+      <span>启用 TLS（当前项目的模拟服务使用 HTTPS / WSS / MQTTS）</span>
     </label>
     <div class="field-row" :class="{ disabled: !project.tls.enabled }">
       <label class="field grow">

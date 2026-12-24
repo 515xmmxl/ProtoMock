@@ -18,6 +18,10 @@
             回显五条示例路由。
           </li>
           <li>
+            项目左侧“MQTT 服务”可开启内嵌 MQTT Broker（默认端口 <code>1883</code>，开启 TLS 后为 <code>mqtts://</code>），
+            配置连接后推送、订阅后推送与收到发布自动回复；演示项目默认未启用，可随时开启。
+          </li>
+          <li>
             在顶部地址栏、路由编辑区或项目设置中点击“复制”即可复制模拟地址，然后在 Postman、curl 或浏览器中直接请求。
           </li>
           <li>示例：<code>curl http://127.0.0.1:3000/api/hello</code></li>
@@ -71,7 +75,7 @@
       </div>
 
       <div class="card help-card">
-        <h3>三种协议</h3>
+        <h3>协议支持</h3>
         <ul>
           <li>
             <strong>HTTP</strong>：设置状态码、响应头、延迟与响应体；内联响应体支持模板，响应体非空且未设置 Content-Type
@@ -84,6 +88,11 @@
           <li>
             <strong>WebSocket</strong>：支持连接后主动推送与周期定时推送（间隔、次数可配，次数 0 持续推送）、收到消息按顺序匹配第一条规则回复（精确匹配或
             <code>*</code> 通配，删空规则则不回复）、回显原消息与延迟；模拟地址为 <code>ws://</code>（开启 TLS 为 <code>wss://</code>）。
+          </li>
+          <li>
+            <strong>MQTT</strong>：每个项目可开启独立 MQTT Broker（默认端口 <code>1883</code>，开启 TLS 为 <code>mqtts://</code>），
+            允许匿名连接，多客户端按主题正常转发；支持连接后定时推送、客户端订阅命中后推送（退订/断开即停）、收到客户端发布后按主题通配自动回复，
+            并支持 QoS、Retain 与模板变量。
           </li>
         </ul>
       </div>
@@ -104,8 +113,10 @@
             <tr><td><code>{{body}}</code></td><td>请求体原文</td></tr>
             <tr><td><code>{{json "id"}}</code></td><td>请求体 JSON 字段文本值（支持 user.id 嵌套路径）</td></tr>
             <tr><td><code>{{lookup "fixtures/users.json" "id" "1"}}</code></td><td>在 JSON 数组数据文件中按字段查找第一条匹配记录并返回其 JSON（未找到返回空）</td></tr>
-            <tr><td><code>{{message}}</code></td><td>WebSocket 收到的消息原文</td></tr>
-            <tr><td><code>{{seq}}</code></td><td>SSE 事件序号，或 WebSocket 主动推送 / 回复序号（各自从 1 开始递增）</td></tr>
+            <tr><td><code>{{message}}</code></td><td>WebSocket 收到的消息原文；MQTT 中为收到的消息载荷</td></tr>
+            <tr><td><code>{{topic}}</code></td><td>MQTT 主题：主题模板中为订阅主题或收到的原主题，内容模板中为本次发布的目标主题</td></tr>
+            <tr><td><code>{{payload}}</code></td><td>MQTT 收到的消息载荷原文</td></tr>
+            <tr><td><code>{{seq}}</code></td><td>SSE 事件序号，或 WebSocket / MQTT 主动推送与回复序号（各自从 1 开始递增）</td></tr>
             <tr><td><code>{{uuid}}</code></td><td>随机 UUID v4</td></tr>
             <tr><td><code>{{timestamp}}</code></td><td>当前 Unix 时间戳（秒）</td></tr>
             <tr><td><code>{{now}}</code> / <code>{{now "2006-01-02 15:04:05"}}</code></td><td>当前时间，默认 RFC3339，支持 Go 时间格式</td></tr>
@@ -164,7 +175,7 @@ projects:
           </dd>
           <dt>保存时提示端口冲突或监听失败？</dt>
           <dd>
-            每个项目以及管理台不能使用相同的监听地址与端口。请调整端口后重新保存；保存失败不会破坏当前正在运行的监听。
+            每个项目、管理台以及各项目的 MQTT 服务不能使用相同的监听地址与端口。请调整端口后重新保存；保存失败不会破坏当前正在运行的监听。
           </dd>
           <dt>启用 TLS 后客户端报证书错误？</dt>
           <dd>
