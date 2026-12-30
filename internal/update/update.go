@@ -14,11 +14,19 @@ import (
 )
 
 const (
-	defaultEndpoint = "https://api.github.com/repos/515xmmxl/ProtoMock/releases/latest"
-	defaultTTL      = 6 * time.Hour
-	requestTimeout  = 8 * time.Second
-	maxNotesRunes   = 2000
+	giteeEndpoint  = "https://gitee.com/api/v5/repos/xlma-pub/ProtoMock/releases/latest"
+	giteeWebBase   = "https://gitee.com/xlma-pub/ProtoMock/releases"
+	githubEndpoint = "https://api.github.com/repos/515xmmxl/ProtoMock/releases/latest"
+	githubWebBase  = "https://github.com/515xmmxl/ProtoMock/releases"
+	defaultTTL     = 6 * time.Hour
+	requestTimeout = 8 * time.Second
+	maxNotesRunes  = 2000
 )
+
+type updateSource struct {
+	apiURL  string
+	webBase string
+}
 
 // Info 描述一次更新检查结果，同时作为 /api/update-check 的响应体。
 type Info struct {
@@ -34,13 +42,13 @@ type Info struct {
 	CheckedAt   string `json:"checked_at,omitempty"`
 }
 
-// Checker 查询 GitHub Releases 最新稳定版本并缓存结果，避免频繁请求触发限流。
+// Checker 依次查询 Gitee、GitHub Releases 最新稳定版本并缓存结果，避免频繁请求触发限流。
 type Checker struct {
-	current  string
-	endpoint string
-	client   *http.Client
-	ttl      time.Duration
-	now      func() time.Time
+	current string
+	sources []updateSource
+	client  *http.Client
+	ttl     time.Duration
+	now     func() time.Time
 
 	mu       sync.Mutex
 	cached   *Info
@@ -49,11 +57,14 @@ type Checker struct {
 
 func NewChecker(current string) *Checker {
 	return &Checker{
-		current:  strings.TrimSpace(current),
-		endpoint: defaultEndpoint,
-		client:   &http.Client{Timeout: requestTimeout},
-		ttl:      defaultTTL,
-		now:      time.Now,
+		current: strings.TrimSpace(current),
+		sources: []updateSource{
+			{apiURL: giteeEndpoint, webBase: giteeWebBase},
+			{apiURL: githubEndpoint, webBase: githubWebBase},
+		},
+		client: &http.Client{Timeout: requestTimeout},
+		ttl:    defaultTTL,
+		now:    time.Now,
 	}
 }
 
@@ -98,11 +109,12 @@ type releaseData struct {
 	DownloadURL string
 }
 
-type githubRelease struct {
+type releaseAPIResponse struct {
 	TagName     string `json:"tag_name"`
 	Name        string `json:"name"`
 	HTMLURL     string `json:"html_url"`
 	PublishedAt string `json:"published_at"`
+	CreatedAt   string `json:"created_at"`
 	Body        string `json:"body"`
 	Assets      []struct {
 		Name               string `json:"name"`
@@ -110,8 +122,24 @@ type githubRelease struct {
 	} `json:"assets"`
 }
 
+// fetchLatest 按优先级尝试各更新源，任一源成功即返回，全部失败时汇总错误。
 func (c *Checker) fetchLatest(ctx context.Context) (*releaseData, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint, nil)
+	failures := make([]string, 0, len(c.sources))
+	for _, source := range c.sources {
+		data, err := c.fetchFrom(ctx, source)
+		if err == nil {
+			return data, nil
+		}
+		failures = append(failures, err.Error())
+	}
+	if len(failures) == 0 {
+		return nil, fmt.Errorf("未配置更新源")
+	}
+	return nil, fmt.Errorf("%s", strings.Join(failures, "；"))
+}
+
+func (c *Checker) fetchFrom(ctx context.Context, source updateSource) (*releaseData, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source.apiURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -124,13 +152,13 @@ func (c *Checker) fetchLatest(ctx context.Context) (*releaseData, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GitHub API 返回 HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("更新源返回 HTTP %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, err
 	}
-	var release githubRelease
+	var release releaseAPIResponse
 	if err := json.Unmarshal(body, &release); err != nil {
 		return nil, fmt.Errorf("解析发布信息失败: %w", err)
 	}
@@ -139,11 +167,20 @@ func (c *Checker) fetchLatest(ctx context.Context) (*releaseData, error) {
 		return nil, fmt.Errorf("最新发布版本号无效: %s", release.TagName)
 	}
 
+	// Gitee 接口不返回 html_url / published_at，回退到仓库发行版路径与创建时间
+	releaseURL := strings.TrimSpace(release.HTMLURL)
+	if releaseURL == "" && source.webBase != "" {
+		releaseURL = source.webBase + "/tag/" + strings.TrimSpace(release.TagName)
+	}
+	publishedAt := release.PublishedAt
+	if publishedAt == "" {
+		publishedAt = release.CreatedAt
+	}
 	result := &releaseData{
 		Version:     version,
-		ReleaseURL:  strings.TrimSpace(release.HTMLURL),
+		ReleaseURL:  releaseURL,
 		ReleaseName: strings.TrimSpace(release.Name),
-		PublishedAt: release.PublishedAt,
+		PublishedAt: publishedAt,
 		Notes:       release.Body,
 	}
 	if result.ReleaseName == "" {

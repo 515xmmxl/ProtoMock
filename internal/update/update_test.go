@@ -52,7 +52,7 @@ func TestCheckerFetchesLatestAndCaches(t *testing.T) {
 	defer server.Close()
 
 	checker := NewChecker("0.1.0")
-	checker.endpoint = server.URL
+	checker.sources = []updateSource{{apiURL: server.URL}}
 	checker.client = server.Client()
 
 	info := checker.Check(context.Background(), false)
@@ -84,7 +84,7 @@ func TestCheckerAlreadyLatestAndDevVersion(t *testing.T) {
 	defer server.Close()
 
 	checker := NewChecker("0.1.0")
-	checker.endpoint = server.URL
+	checker.sources = []updateSource{{apiURL: server.URL}}
 	checker.client = server.Client()
 	info := checker.Check(context.Background(), false)
 	if info.Error != "" || info.HasUpdate || info.Latest != "0.1.0" {
@@ -92,7 +92,7 @@ func TestCheckerAlreadyLatestAndDevVersion(t *testing.T) {
 	}
 
 	devChecker := NewChecker("dev")
-	devChecker.endpoint = server.URL
+	devChecker.sources = []updateSource{{apiURL: server.URL}}
 	devChecker.client = server.Client()
 	before := hits.Load()
 	devInfo := devChecker.Check(context.Background(), true)
@@ -108,7 +108,7 @@ func TestCheckerHandlesError(t *testing.T) {
 	defer server.Close()
 
 	checker := NewChecker("0.1.0")
-	checker.endpoint = server.URL
+	checker.sources = []updateSource{{apiURL: server.URL}}
 	checker.client = server.Client()
 	info := checker.Check(context.Background(), true)
 	if info.HasUpdate || !strings.Contains(info.Error, "HTTP 500") {
