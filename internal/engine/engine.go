@@ -187,7 +187,15 @@ func (e *Engine) newProjectServer(projectID, projectName string, binding project
 	}
 	var tlsConfig *tls.Config
 	if binding.tls.Enabled {
-		tlsConfig, err = buildTLSConfig(binding.tls)
+		// 证书相对路径按配置文件所在目录解析，与响应文件路径规则一致
+		tlsCfg := binding.tls
+		if tlsCfg.CertFile != "" && !filepath.IsAbs(tlsCfg.CertFile) {
+			tlsCfg.CertFile = filepath.Join(e.configDir(), tlsCfg.CertFile)
+		}
+		if tlsCfg.KeyFile != "" && !filepath.IsAbs(tlsCfg.KeyFile) {
+			tlsCfg.KeyFile = filepath.Join(e.configDir(), tlsCfg.KeyFile)
+		}
+		tlsConfig, err = buildTLSConfig(tlsCfg)
 		if err != nil {
 			_ = listener.Close()
 			return nil, fmt.Errorf("项目 %q 初始化 TLS 失败: %w", projectName, err)

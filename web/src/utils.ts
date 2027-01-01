@@ -1,4 +1,4 @@
-import type { Config, LogEntry, MQTTConfig, Project } from './types'
+import type { Config, LogEntry, MQTTConfig, Project, Route } from './types'
 
 // 复制文本到剪贴板；浏览器不支持或权限被拒时返回 false
 export async function copyText(text: string): Promise<boolean> {
@@ -88,4 +88,38 @@ export function downloadText(filename: string, text: string, mime = 'application
   link.click()
   link.remove()
   URL.revokeObjectURL(url)
+}
+
+// 后端日志截断后缀，保存为路由时需去掉并提示内容不完整
+export const LOG_TRUNCATED_SUFFIX = '...(已截断)'
+
+// 把一条 HTTP 请求日志转成可回放的路由草稿；响应体被日志截断时去掉截断后缀
+export function routeFromLog(entry: LogEntry, project: Project): Route {
+  let id = ''
+  do {
+    id = 'route-' + Math.random().toString(16).slice(2, 10)
+  } while (project.routes.some((route) => route.id === id))
+  const headers: Record<string, string> = {}
+  for (const [key, value] of Object.entries(entry.response_headers || {})) {
+    if (['content-length', 'content-encoding', 'transfer-encoding', 'connection', 'date', 'server'].includes(key.toLowerCase())) continue
+    headers[key] = value
+  }
+  let body = entry.response_body || ''
+  if (body.endsWith(LOG_TRUNCATED_SUFFIX)) {
+    body = body.slice(0, -LOG_TRUNCATED_SUFFIX.length)
+  }
+  return {
+    id,
+    name: `录制：${entry.method || 'GET'} ${entry.path}`,
+    protocol: 'http',
+    method: entry.method || 'GET',
+    path: entry.path || '/',
+    match: {},
+    response: {
+      status: entry.status || 200,
+      headers,
+      delay_ms: 0,
+      body,
+    },
+  }
 }

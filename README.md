@@ -204,7 +204,7 @@ projects:
 - **WebSocket**：模拟地址为 `ws://`（开启 TLS 为 `wss://`）。`on_connect` 中 `interval_ms` 为 0 时按 `delay_ms` 延迟发送一次；`interval_ms > 0` 时周期推送，`count` 为 0 表示持续推送到连接断开，周期推送在后台独立运行，不阻塞客户端消息处理。省略 `on_message` 字段时默认原样回显任意消息；显式配置 `on_message: []` 表示不回复客户端消息；规则中必须提供 `send` 或 `echo`，只应用第一条命中的规则。规则可用 `match_regex` 按正则匹配消息（优先于精确匹配）、用 `match_json` 按 JSON 字段路径精确匹配消息（需全部满足）。
 - **MQTT**：每个项目可选开启独立端口的 MQTT Broker（地址 `mqtt://host:port`，开启项目 TLS 为 `mqtts://`，默认端口 `1883`，默认匿名连接，客户端之间按主题正常转发）。配置 `username` / `password` 后客户端需使用相同凭据连接（密码明文保存在配置文件中，请勿将含密码的配置提交到公开仓库）；`acl.publish` / `acl.subscribe` 可限制允许发布/订阅的主题过滤器（留空不限制，订阅过滤器需完全落在允许范围内）。`on_connect`、`on_subscribe`、`on_publish` 规则均支持 `topic`（目标主题，支持 `{{topic}}` 等模板）、`qos`（0/1/2）、`retain`、`payload`；推送规则支持 `delay_ms`、`interval_ms`（0 表示只发一次）、`count`（0 表示持续推送）。`on_subscribe.match` 与 `on_publish.match` 支持 MQTT 主题通配符 `+` / `#`；`on_publish` 可用 `payload_contains` 进一步过滤载荷，按顺序应用**所有**命中的规则。订阅触发的推送在退订或断开后立即停止；MQTT 规则与认证配置变更保存后热生效，已连接的客户端重连后按新规则执行。管理台“调试发布”发布消息时也会按当前配置应用命中的 `on_publish` 自动回复规则。
 - **保存与热生效**：管理台修改路由、匹配条件、启停状态、CORS、项目监听地址/端口或 TLS 后保存立即生效并写回 YAML（含监听器热重绑与失败回滚），无需重启进程；管理台自身的监听地址/端口变更也会自动切换并提示页面跳转。“从文件重新加载”会丢弃未保存修改，重新读取磁盘上的 YAML 并应用；手工编辑配置文件保存后也会自动热重载。
-- **HTTPS / WSS**：按项目启用 `tls.enabled: true` 且未提供证书时，启动或保存时生成自签证书（含 `localhost`、`127.0.0.1`），客户端需忽略证书校验；正式环境建议配置 `cert_file` / `key_file`。
+- **HTTPS / WSS**：按项目启用 `tls.enabled: true` 且未提供证书时，启动或保存时生成自签证书（含 `localhost`、`127.0.0.1`），客户端需忽略证书校验；正式环境建议配置 `cert_file` / `key_file`，相对路径按配置文件所在目录解析（与响应文件一致），也支持绝对路径。
 
 ### 模板变量
 
