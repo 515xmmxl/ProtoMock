@@ -55,7 +55,7 @@ async function publish() {
       </button>
     </div>
     <p class="rule-section-desc">
-      通过内嵌 Broker 直接发布一条消息到指定主题，用于验证已连接的订阅客户端能否收到；发布记录会出现在“请求日志”中。未启用 MQTT 时需先启用并保存。
+      通过内嵌 Broker 直接发布一条消息到指定主题，用于验证已连接的订阅客户端能否收到；命中的 on_publish 自动回复规则也会按顺序执行。发布与回复记录会出现在“请求日志”中，未启用 MQTT 时需先启用并保存。
     </p>
     <div class="rule-grid">
       <label class="field col-6">

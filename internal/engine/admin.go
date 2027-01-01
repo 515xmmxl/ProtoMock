@@ -66,13 +66,14 @@ func (e *Engine) handleHealth(w http.ResponseWriter, _ *http.Request) {
 		firstURL = projects[0].MockURL
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":      "ok",
-		"version":     e.version,
-		"mock_url":    firstURL,
-		"admin_url":   e.AdminURL(),
-		"config_path": e.cfgPath,
-		"started_at":  e.started,
-		"projects":    projects,
+		"status":          "ok",
+		"version":         e.version,
+		"mock_url":        firstURL,
+		"admin_url":       e.AdminURL(),
+		"config_path":     e.cfgPath,
+		"started_at":      e.started,
+		"config_revision": e.ConfigRevision(),
+		"projects":        projects,
 	})
 }
 
@@ -98,10 +99,11 @@ func (e *Engine) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"config":        next,
-		"warnings":      result.Warnings,
-		"admin_url":     result.AdminURL,
-		"admin_changed": result.AdminChanged,
+		"config":          next,
+		"warnings":        result.Warnings,
+		"admin_url":       result.AdminURL,
+		"admin_changed":   result.AdminChanged,
+		"config_revision": e.ConfigRevision(),
 	})
 	result.ActivateAdminSwitch()
 }
@@ -113,10 +115,11 @@ func (e *Engine) handleReload(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"config":        e.state.Load().cfg,
-		"warnings":      result.Warnings,
-		"admin_url":     result.AdminURL,
-		"admin_changed": result.AdminChanged,
+		"config":          e.state.Load().cfg,
+		"warnings":        result.Warnings,
+		"admin_url":       result.AdminURL,
+		"admin_changed":   result.AdminChanged,
+		"config_revision": e.ConfigRevision(),
 	})
 	result.ActivateAdminSwitch()
 }
@@ -138,10 +141,11 @@ func (e *Engine) handleImportConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"config":        cfg,
-		"warnings":      result.Warnings,
-		"admin_url":     result.AdminURL,
-		"admin_changed": result.AdminChanged,
+		"config":          cfg,
+		"warnings":        result.Warnings,
+		"admin_url":       result.AdminURL,
+		"admin_changed":   result.AdminChanged,
+		"config_revision": e.ConfigRevision(),
 	})
 	result.ActivateAdminSwitch()
 }

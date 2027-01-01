@@ -136,6 +136,12 @@
   color: #a7f3d0;
 }
 
+.external-banner {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.1);
+  color: #fde68a;
+}
+
 .update-banner-actions {
   display: flex;
   align-items: center;

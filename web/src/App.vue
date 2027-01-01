@@ -29,9 +29,12 @@ const saving = ref(false)
 const currentProjectId = ref('')
 const focusRouteId = ref('')
 const savedSnapshot = ref('')
+const configRevision = ref(0)
+const externalChanged = ref(false)
 const validationErrors = ref<string[]>([])
 const toast = ref<{ kind: 'ok' | 'error'; text: string } | null>(null)
 let toastTimer: number | undefined
+let revisionTimer: number | undefined
 
 // 当前配置与最近一次加载/保存的快照不一致时视为有未保存修改
 const dirty = computed(() => Boolean(config.value && savedSnapshot.value && configSnapshot(config.value) !== savedSnapshot.value))
@@ -147,6 +150,8 @@ async function load() {
     health.value = healthData
     config.value = configData
     savedSnapshot.value = configSnapshot(configData)
+    configRevision.value = healthData.config_revision ?? 0
+    externalChanged.value = false
   } catch (err) {
     loadError.value = err instanceof Error ? err.message : String(err)
   } finally {
@@ -154,9 +159,37 @@ async function load() {
   }
 }
 
+// 定时与窗口重新获得焦点时检查配置版本：无未保存修改时自动刷新，有修改时提示避免覆盖外部修改
+async function checkExternalChange() {
+  if (loading.value || saving.value) return
+  try {
+    const latest = await api.health()
+    health.value = latest
+    const revision = latest.config_revision ?? 0
+    if (revision === 0 || revision === configRevision.value) return
+    if (dirty.value) {
+      externalChanged.value = true
+      return
+    }
+    const fresh = await api.getConfig()
+    config.value = fresh
+    savedSnapshot.value = configSnapshot(fresh)
+    configRevision.value = revision
+    validationErrors.value = []
+    externalChanged.value = false
+    notify('ok', '检测到配置文件变更，已自动刷新')
+  } catch {
+    // 管理台地址切换或短暂不可用期间忽略，下次轮询重试
+  }
+}
+
 function applyConfigResult(result: SaveConfigResult, okText: string) {
   config.value = result.config
   savedSnapshot.value = configSnapshot(result.config)
+  if (typeof result.config_revision === 'number') {
+    configRevision.value = result.config_revision
+  }
+  externalChanged.value = false
   validationErrors.value = []
   const warnings = Array.isArray(result.warnings) ? result.warnings : []
   const adminURL = result.admin_url || ''
@@ -181,6 +214,9 @@ function applyConfigResult(result: SaveConfigResult, okText: string) {
 
 async function saveConfig() {
   if (!config.value || saving.value) return
+  if (externalChanged.value) {
+    if (!window.confirm('配置文件已在别处被修改，继续保存将覆盖外部修改，确定继续吗？')) return
+  }
   const errors = validateConfig(config.value)
   if (errors.length > 0) {
     validationErrors.value = errors
@@ -313,12 +349,16 @@ async function copyCurrentMockURL() {
 
 onMounted(() => {
   window.addEventListener('beforeunload', handleBeforeUnload)
+  window.addEventListener('focus', checkExternalChange)
+  revisionTimer = window.setInterval(checkExternalChange, 5000)
   load()
   checkUpdate(false)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', handleBeforeUnload)
+  window.removeEventListener('focus', checkExternalChange)
+  window.clearInterval(revisionTimer)
 })
 </script>
 
@@ -421,6 +461,15 @@ onBeforeUnmount(() => {
         <ul>
           <li v-for="(item, index) in validationErrors" :key="index">{{ item }}</li>
         </ul>
+      </div>
+
+      <div v-if="externalChanged" class="update-banner external-banner">
+        <div class="update-banner-text">
+          配置文件已在别处被修改，当前页面有未保存的修改；继续保存会覆盖外部修改。
+        </div>
+        <div class="update-banner-actions">
+          <button class="btn ghost small" type="button" @click="reloadFromFile">从文件重新加载</button>
+        </div>
       </div>
 
       <div v-if="loading" class="center-state card">正在连接 ProtoMock 管理台...</div>

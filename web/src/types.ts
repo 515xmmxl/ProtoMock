@@ -156,6 +156,7 @@ export interface Health {
   admin_url: string
   config_path: string
   started_at: string
+  config_revision?: number
   projects?: HealthProject[]
 }
 

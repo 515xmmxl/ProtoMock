@@ -5,6 +5,7 @@ export interface SaveConfigResult {
   warnings: string[]
   admin_url?: string
   admin_changed?: boolean
+  config_revision?: number
 }
 
 export interface ImportRoutesResult {

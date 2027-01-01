@@ -72,6 +72,7 @@ func (e *Engine) UpdateConfig(next *config.Config, persist bool) (*UpdateResult,
 	}
 
 	e.state.Store(nextState)
+	e.configRevision.Add(1)
 	e.logs.SetLimit(next.LogLimit)
 	for _, ps := range startList {
 		e.serveProject(ps)

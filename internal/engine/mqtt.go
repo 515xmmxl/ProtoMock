@@ -52,7 +52,9 @@ type mqttRuntime struct {
 	// sessions 保存每个连接建立时的 MQTT 规则快照，确保已连接客户端重连后才使用新规则
 	sessions map[*mqtt.Client]*config.MQTTConfig
 	replySeq map[*mqtt.Client]int
-	wg       sync.WaitGroup
+	// debugReplySeq 为调试发布触发的自动回复序号，受 mu 保护
+	debugReplySeq int
+	wg            sync.WaitGroup
 }
 
 func newMQTTRuntime(e *Engine, projectID, host string, port int, tlsConfig *tls.Config) (*mqttRuntime, error) {
@@ -87,12 +89,31 @@ func (r *mqttRuntime) start() error {
 	return r.broker.Serve()
 }
 
-// publishDebug 供管理台调试面板发布一条消息，通过内联客户端下发到已连接的订阅者。
+// publishDebug 供管理台调试面板发布一条消息，通过内联客户端下发到已连接的订阅者；
+// 同时按当前配置依次应用命中的 on_publish 自动回复规则，便于在管理台直接验证回复链路。
 func (r *mqttRuntime) publishDebug(topic, payload string, qos int, retain bool) error {
 	if err := r.broker.Publish(topic, []byte(payload), retain, byte(qos)); err != nil {
 		return err
 	}
-	r.recordLog(r.currentProject(), "send", topic, payload, "MQTT 调试发布")
+	cp := r.currentProject()
+	r.recordLog(cp, "send", topic, payload, "MQTT 调试发布")
+	if cp == nil || cp.mqtt == nil || !cp.mqtt.Enabled {
+		return nil
+	}
+	for _, rule := range cp.mqtt.OnPublish {
+		if !mqttTopicMatches(rule.Match, topic) {
+			continue
+		}
+		if rule.PayloadContains != "" && !strings.Contains(payload, rule.PayloadContains) {
+			continue
+		}
+		spec := mqttPushSpec{topic: rule.Topic, payload: rule.Payload, qos: rule.QoS, retain: rule.Retain}
+		r.mu.Lock()
+		r.debugReplySeq++
+		seq := r.debugReplySeq
+		r.mu.Unlock()
+		r.publishOnce(r.ctx, cp, "MQTT 自动回复", spec, topic, payload, seq)
+	}
 	return nil
 }
 

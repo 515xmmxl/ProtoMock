@@ -69,6 +69,9 @@ type Engine struct {
 	adminURL       string
 	projectServers map[string]*projectServer
 
+	// configRevision 在每次配置成功应用（保存、导入、重载）后递增，供管理台检测外部配置变更
+	configRevision atomic.Uint64
+
 	// 配置文件监听状态：记录最近一次已知的修改时间与大小，避免自身保存后重复触发自动重载
 	watchMu     sync.Mutex
 	watchedAt   time.Time
@@ -107,6 +110,7 @@ func New(cfgPath string, cfg *config.Config, version string) (*Engine, error) {
 	}
 	eng.state.Store(st)
 	eng.logs.SetLimit(cfg.LogLimit)
+	eng.configRevision.Store(1)
 	return eng, nil
 }
 
@@ -295,6 +299,9 @@ func (e *Engine) Logs() *LogHub               { return e.logs }
 func (e *Engine) ConfigPath() string          { return e.cfgPath }
 func (e *Engine) Version() string             { return e.version }
 func (e *Engine) StartedAt() time.Time        { return e.started }
+
+// ConfigRevision 返回当前配置版本号，每次配置成功应用后递增。
+func (e *Engine) ConfigRevision() uint64 { return e.configRevision.Load() }
 
 func (e *Engine) AdminURL() string {
 	e.serverMu.Lock()
