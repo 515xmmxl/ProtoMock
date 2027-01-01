@@ -108,6 +108,9 @@ function validateProject(project: Project, index: number, endpoints: Array<{ lab
     if (mqtt.username && !mqtt.password) {
       errors.push(`${pLabel}：配置了 MQTT 用户名时必须同时填写密码`)
     }
+    if (!mqtt.username && mqtt.password) {
+      errors.push(`${pLabel}：配置了 MQTT 密码时必须同时填写用户名`)
+    }
     ;(mqtt.on_connect || []).forEach((rule, i) => {
       const ruleLabel = `${pLabel} 的连接推送 #${i + 1}`
       if (!(rule.topic || '').trim()) errors.push(`${ruleLabel}：目标主题不能为空`)

@@ -199,6 +199,9 @@ async function saveConfig() {
   }
 }
 
+// 后端日志截断后缀，保存为路由时需去掉并提示内容不完整
+const LOG_TRUNCATED_SUFFIX = '...(已截断)'
+
 // 把一条 HTTP 请求日志转成可回放的路由草稿并加入当前项目
 function routeFromLog(entry: LogEntry, project: Project): Route {
   let id = ''
@@ -209,6 +212,10 @@ function routeFromLog(entry: LogEntry, project: Project): Route {
   for (const [key, value] of Object.entries(entry.response_headers || {})) {
     if (['content-length', 'content-encoding', 'transfer-encoding', 'connection', 'date', 'server'].includes(key.toLowerCase())) continue
     headers[key] = value
+  }
+  let body = entry.response_body || ''
+  if (body.endsWith(LOG_TRUNCATED_SUFFIX)) {
+    body = body.slice(0, -LOG_TRUNCATED_SUFFIX.length)
   }
   return {
     id,
@@ -221,7 +228,7 @@ function routeFromLog(entry: LogEntry, project: Project): Route {
       status: entry.status || 200,
       headers,
       delay_ms: 0,
-      body: entry.response_body || '',
+      body,
     },
   }
 }
@@ -231,12 +238,18 @@ function handleSaveLogAsRoute(entry: LogEntry) {
   const projects = config.value?.projects ?? []
   const project = projects.find((item) => item.id === entry.project_id) ?? currentProject.value
   if (!project) return
+  const truncated = (entry.response_body || '').endsWith(LOG_TRUNCATED_SUFFIX)
   const route = routeFromLog(entry, project)
   project.routes.push(route)
   currentProjectId.value = project.id
   activeTab.value = 'routes'
   focusRouteId.value = route.id
-  notify('ok', '已根据请求日志生成路由草稿，保存并应用后生效')
+  notify(
+    'ok',
+    truncated
+      ? '已生成路由草稿（响应体超过日志上限已被截断，请补全内容后再保存）'
+      : '已根据请求日志生成路由草稿，保存并应用后生效',
+  )
 }
 
 function handleBeforeUnload(event: BeforeUnloadEvent) {

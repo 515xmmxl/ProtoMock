@@ -46,6 +46,10 @@ function addResponse() {
 function removeResponse(index: number) {
   props.route.responses?.splice(index, 1)
 }
+
+function clearResponses() {
+  props.route.responses = []
+}
 </script>
 
 <template>
@@ -56,8 +60,21 @@ function removeResponse(index: number) {
       <span>代理转发目标（可选，填写后把请求转发到上游并忽略本地响应）</span>
       <input v-model="route.proxy" placeholder="http://127.0.0.1:8080" spellcheck="false" />
     </label>
-    <div v-if="route.proxy" class="hint callout">
-      命中路由后会把请求转发到该上游地址并记录上游响应；下方本地响应配置与多响应列表不会生效。
+    <div v-if="route.proxy" class="hint callout callout-row">
+      <span class="callout-text">
+        命中路由后会把请求转发到该上游地址并记录上游响应；下方本地响应配置与多响应列表不会生效。
+        <template v-if="(route.responses || []).length > 0">
+          当前仍保留 {{ (route.responses || []).length }} 条多响应配置，保存前需移除或清空代理地址。
+        </template>
+      </span>
+      <button
+        v-if="(route.responses || []).length > 0"
+        class="btn ghost small"
+        type="button"
+        @click="clearResponses"
+      >
+        移除多响应配置
+      </button>
     </div>
 
     <template v-if="!route.proxy">

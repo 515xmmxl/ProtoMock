@@ -99,6 +99,9 @@ func validateMQTT(m *MQTTConfig, projectLabel string) error {
 	if m.Username != "" && m.Password == "" {
 		return fmt.Errorf("%s.username 已配置时必须同时配置 password", prefix)
 	}
+	if m.Username == "" && m.Password != "" {
+		return fmt.Errorf("%s.password 已配置时必须同时配置 username", prefix)
+	}
 	if m.ACL != nil {
 		for i, filter := range m.ACL.Publish {
 			if !ValidMQTTTopicFilter(filter) {
