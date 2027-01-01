@@ -24,6 +24,10 @@ const (
 	defaultHost      = "127.0.0.1"
 	defaultMockPort  = 3000
 	defaultAdminPort = 3100
+
+	// DefaultLogLimit 是请求日志默认保留条数，可在配置 log_limit 中调整。
+	DefaultLogLimit = 500
+	maxLogLimit     = 10000
 )
 
 // Config 是 ProtoMock 的项目制配置文件结构（version 2），同时用于 YAML 落盘与 JSON 管理 API。
@@ -31,6 +35,7 @@ const (
 type Config struct {
 	Version  int         `json:"version" yaml:"version"`
 	Admin    AdminConfig `json:"admin" yaml:"admin"`
+	LogLimit int         `json:"log_limit,omitempty" yaml:"log_limit,omitempty"`
 	Projects []Project   `json:"projects" yaml:"projects"`
 }
 
@@ -57,14 +62,17 @@ type TLSConfig struct {
 }
 
 type Route struct {
-	ID        string         `json:"id" yaml:"id"`
-	Name      string         `json:"name" yaml:"name"`
-	Protocol  string         `json:"protocol" yaml:"protocol"`
-	Method    string         `json:"method,omitempty" yaml:"method,omitempty"`
-	Path      string         `json:"path" yaml:"path"`
-	Disabled  bool           `json:"disabled,omitempty" yaml:"disabled,omitempty"`
-	Match     MatchRule      `json:"match,omitempty" yaml:"match,omitempty"`
-	Response  *HTTPResponse  `json:"response,omitempty" yaml:"response,omitempty"`
+	ID       string        `json:"id" yaml:"id"`
+	Name     string        `json:"name" yaml:"name"`
+	Protocol string        `json:"protocol" yaml:"protocol"`
+	Method   string        `json:"method,omitempty" yaml:"method,omitempty"`
+	Path     string        `json:"path" yaml:"path"`
+	Disabled bool          `json:"disabled,omitempty" yaml:"disabled,omitempty"`
+	Match    MatchRule     `json:"match,omitempty" yaml:"match,omitempty"`
+	Proxy    string        `json:"proxy,omitempty" yaml:"proxy,omitempty"`
+	Response *HTTPResponse `json:"response,omitempty" yaml:"response,omitempty"`
+	// Responses 非空时按请求次数依次返回不同响应，Count 为每项返回次数（默认 1，全部用完后重复最后一项）。
+	Responses []HTTPResponse `json:"responses,omitempty" yaml:"responses,omitempty"`
 	SSE       *SSERule       `json:"sse,omitempty" yaml:"sse,omitempty"`
 	WebSocket *WebSocketRule `json:"websocket,omitempty" yaml:"websocket,omitempty"`
 }
@@ -72,7 +80,9 @@ type Route struct {
 type MatchRule struct {
 	Query        map[string]string `json:"query,omitempty" yaml:"query,omitempty"`
 	Headers      map[string]string `json:"headers,omitempty" yaml:"headers,omitempty"`
+	JSON         map[string]string `json:"json,omitempty" yaml:"json,omitempty"`
 	BodyContains string            `json:"body_contains,omitempty" yaml:"body_contains,omitempty"`
+	PathRegex    string            `json:"path_regex,omitempty" yaml:"path_regex,omitempty"`
 }
 
 type HTTPResponse struct {
@@ -81,6 +91,9 @@ type HTTPResponse struct {
 	DelayMs  int               `json:"delay_ms,omitempty" yaml:"delay_ms,omitempty"`
 	Body     string            `json:"body" yaml:"body"`
 	BodyFile string            `json:"body_file,omitempty" yaml:"body_file,omitempty"`
+	// Drop 为 true 时在延迟后直接断开连接，用于模拟超时或网络异常；Count 仅用于 responses 列表。
+	Drop  bool `json:"drop,omitempty" yaml:"drop,omitempty"`
+	Count int  `json:"count,omitempty" yaml:"count,omitempty"`
 }
 
 type SSERule struct {
@@ -111,10 +124,12 @@ type WSOutbound struct {
 }
 
 type WSMatcher struct {
-	Match   string `json:"match" yaml:"match"`
-	DelayMs int    `json:"delay_ms,omitempty" yaml:"delay_ms,omitempty"`
-	Send    string `json:"send,omitempty" yaml:"send,omitempty"`
-	Echo    bool   `json:"echo,omitempty" yaml:"echo,omitempty"`
+	Match      string            `json:"match" yaml:"match"`
+	MatchRegex string            `json:"match_regex,omitempty" yaml:"match_regex,omitempty"`
+	MatchJSON  map[string]string `json:"match_json,omitempty" yaml:"match_json,omitempty"`
+	DelayMs    int               `json:"delay_ms,omitempty" yaml:"delay_ms,omitempty"`
+	Send       string            `json:"send,omitempty" yaml:"send,omitempty"`
+	Echo       bool              `json:"echo,omitempty" yaml:"echo,omitempty"`
 }
 
 // Normalize 补齐默认值并统一字段格式，保证后续 Validate 与引擎编译面对规范化输入。
@@ -131,6 +146,9 @@ func Normalize(cfg *Config) {
 	}
 	if cfg.Admin.AdminPort == 0 {
 		cfg.Admin.AdminPort = defaultAdminPort
+	}
+	if cfg.LogLimit <= 0 {
+		cfg.LogLimit = DefaultLogLimit
 	}
 
 	for i := range cfg.Projects {
@@ -166,6 +184,8 @@ func normalizeRoute(route *Route) {
 	}
 	route.Method = strings.ToUpper(strings.TrimSpace(route.Method))
 	route.Path = strings.TrimSpace(route.Path)
+	route.Proxy = strings.TrimSpace(route.Proxy)
+	route.Match.PathRegex = strings.TrimSpace(route.Match.PathRegex)
 	if route.ID == "" {
 		route.ID = newID("route")
 	}
@@ -182,6 +202,16 @@ func normalizeRoute(route *Route) {
 			route.Response.Status = 200
 		}
 		route.Response.BodyFile = strings.TrimSpace(route.Response.BodyFile)
+		for i := range route.Responses {
+			item := &route.Responses[i]
+			if item.Status == 0 {
+				item.Status = 200
+			}
+			if item.Count <= 0 {
+				item.Count = 1
+			}
+			item.BodyFile = strings.TrimSpace(item.BodyFile)
+		}
 	case ProtocolSSE:
 		if route.Method == "" {
 			route.Method = "GET"
@@ -205,6 +235,9 @@ func normalizeRoute(route *Route) {
 		if route.WebSocket.OnMessage == nil {
 			// 未配置消息规则（nil）时默认原样回显；显式空数组 [] 表示不回复客户端消息
 			route.WebSocket.OnMessage = []WSMatcher{{Match: "*", Echo: true}}
+		}
+		for i := range route.WebSocket.OnMessage {
+			route.WebSocket.OnMessage[i].MatchRegex = strings.TrimSpace(route.WebSocket.OnMessage[i].MatchRegex)
 		}
 	}
 

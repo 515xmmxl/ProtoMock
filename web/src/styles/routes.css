@@ -75,9 +75,43 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 2px 4px 10px;
   color: var(--muted);
   font-size: 12px;
+}
+
+.route-list-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.route-filter {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.route-search {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  padding: 6px 9px;
+  font-size: 12.5px;
+}
+
+.route-protocol-filter {
+  width: 78px;
+  flex-shrink: 0;
+  min-height: 32px;
+  padding: 6px 6px;
+  font-size: 12px;
+}
+
+.route-drag-handle.disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
 }
 
 .route-item {

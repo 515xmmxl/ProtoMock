@@ -1,5 +1,6 @@
 @import './styles/base.css';
 @import './styles/forms.css';
+@import './styles/editor.css';
 @import './styles/layout.css';
 @import './styles/routes.css';
 @import './styles/logs.css';

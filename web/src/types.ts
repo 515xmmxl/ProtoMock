@@ -15,7 +15,9 @@ export interface AdminConfig {
 export interface MatchRule {
   query?: Record<string, string>
   headers?: Record<string, string>
+  json?: Record<string, string>
   body_contains?: string
+  path_regex?: string
 }
 
 export interface HTTPResponse {
@@ -24,6 +26,8 @@ export interface HTTPResponse {
   delay_ms?: number
   body: string
   body_file?: string
+  drop?: boolean
+  count?: number
 }
 
 export interface SSEEvent {
@@ -47,6 +51,8 @@ export interface WSOutbound {
 
 export interface WSMatcher {
   match: string
+  match_regex?: string
+  match_json?: Record<string, string>
   delay_ms?: number
   send?: string
   echo?: boolean
@@ -87,9 +93,17 @@ export interface MQTTPublishRule {
   payload: string
 }
 
+export interface MQTTACL {
+  publish?: string[]
+  subscribe?: string[]
+}
+
 export interface MQTTConfig {
   enabled: boolean
   port: number
+  username?: string
+  password?: string
+  acl?: MQTTACL
   on_connect?: MQTTPushRule[]
   on_subscribe?: MQTTSubscribeRule[]
   on_publish?: MQTTPublishRule[]
@@ -103,7 +117,9 @@ export interface Route {
   path: string
   disabled?: boolean
   match: MatchRule
+  proxy?: string
   response?: HTTPResponse
+  responses?: HTTPResponse[]
   sse?: SSERule
   websocket?: WebSocketRule
 }
@@ -122,6 +138,7 @@ export interface Project {
 export interface Config {
   version: number
   admin: AdminConfig
+  log_limit?: number
   projects: Project[]
 }
 
@@ -151,6 +168,7 @@ export interface UpdateInfo {
   published_at?: string
   notes?: string
   download_url?: string
+  source?: string
   error?: string
   checked_at?: string
 }

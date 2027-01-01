@@ -1,4 +1,4 @@
-import type { Project } from './types'
+import type { Config, LogEntry, MQTTConfig, Project } from './types'
 
 // 复制文本到剪贴板；浏览器不支持或权限被拒时返回 false
 export async function copyText(text: string): Promise<boolean> {
@@ -30,4 +30,62 @@ export function projectMQTTURL(project: Project): string {
   const scheme = project.tls?.enabled ? 'mqtts' : 'mqtt'
   const port = project.mqtt?.port || 1883
   return `${scheme}://${displayHost(project)}:${port}`
+}
+
+// 补齐项目 MQTT 配置默认值；后端 omitempty 会省略默认值 0，页面补齐后下拉框才能正确选中 QoS 0
+export function ensureProjectMQTT(project: Project): MQTTConfig {
+  if (!project.mqtt) {
+    project.mqtt = { enabled: false, port: 1883, on_connect: [], on_subscribe: [], on_publish: [] }
+  }
+  const mqtt = project.mqtt
+  if (!mqtt.port) mqtt.port = 1883
+  if (!mqtt.on_connect) mqtt.on_connect = []
+  if (!mqtt.on_subscribe) mqtt.on_subscribe = []
+  if (!mqtt.on_publish) mqtt.on_publish = []
+  const rules: Array<{ qos?: number }> = [...mqtt.on_connect, ...mqtt.on_subscribe, ...mqtt.on_publish]
+  for (const rule of rules) {
+    if (rule.qos === undefined) rule.qos = 0
+  }
+  return mqtt
+}
+
+// 生成配置快照用于未保存修改比较；规范化 MQTT 默认字段，避免仅打开 MQTT 页面就被判定为有修改
+export function configSnapshot(config: Config): string {
+  const copy = JSON.parse(JSON.stringify(config)) as Config
+  for (const project of copy.projects) {
+    ensureProjectMQTT(project)
+  }
+  return JSON.stringify(copy)
+}
+
+// 根据日志条目构造可直接在终端执行的 curl 命令
+export function buildCurl(entry: LogEntry, baseURL: string): string {
+  const base = baseURL.replace(/\/$/, '')
+  const path = entry.path || '/'
+  const query = entry.query ? `?${entry.query}` : ''
+  const url = `${base}${path}${query}`
+  const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`
+  const parts = [`curl -X ${entry.method || 'GET'} ${quote(url)}`]
+  for (const [key, value] of Object.entries(entry.request_headers || {})) {
+    const lower = key.toLowerCase()
+    if (['host', 'content-length', 'connection', 'accept-encoding'].includes(lower)) continue
+    parts.push(`-H ${quote(`${key}: ${value}`)}`)
+  }
+  if (entry.request_body) {
+    parts.push(`-d ${quote(entry.request_body)}`)
+  }
+  return parts.join(' \\\n  ')
+}
+
+// 触发浏览器下载文本文件
+export function downloadText(filename: string, text: string, mime = 'application/json;charset=utf-8') {
+  const blob = new Blob([text], { type: mime })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
 }

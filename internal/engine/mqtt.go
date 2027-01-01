@@ -13,7 +13,6 @@ import (
 	"time"
 
 	mqtt "github.com/mochi-mqtt/server/v2"
-	"github.com/mochi-mqtt/server/v2/hooks/auth"
 	"github.com/mochi-mqtt/server/v2/listeners"
 	"github.com/mochi-mqtt/server/v2/packets"
 
@@ -72,10 +71,6 @@ func newMQTTRuntime(e *Engine, projectID, host string, port int, tlsConfig *tls.
 	}
 	runtime.ctx, runtime.cancel = context.WithCancel(e.ctx)
 
-	if err := broker.AddHook(new(auth.AllowHook), nil); err != nil {
-		runtime.cancel()
-		return nil, err
-	}
 	if err := broker.AddHook(&mqttHook{runtime: runtime}, nil); err != nil {
 		runtime.cancel()
 		return nil, err
@@ -90,6 +85,15 @@ func newMQTTRuntime(e *Engine, projectID, host string, port int, tlsConfig *tls.
 
 func (r *mqttRuntime) start() error {
 	return r.broker.Serve()
+}
+
+// publishDebug 供管理台调试面板发布一条消息，通过内联客户端下发到已连接的订阅者。
+func (r *mqttRuntime) publishDebug(topic, payload string, qos int, retain bool) error {
+	if err := r.broker.Publish(topic, []byte(payload), retain, byte(qos)); err != nil {
+		return err
+	}
+	r.recordLog(r.currentProject(), "send", topic, payload, "MQTT 调试发布")
+	return nil
 }
 
 func (r *mqttRuntime) close() error {
@@ -307,7 +311,7 @@ func (h *mqttHook) ID() string {
 
 func (h *mqttHook) Provides(b byte) bool {
 	switch b {
-	case mqtt.OnSessionEstablished, mqtt.OnDisconnect, mqtt.OnSubscribed, mqtt.OnUnsubscribed, mqtt.OnPublish:
+	case mqtt.OnConnectAuthenticate, mqtt.OnACLCheck, mqtt.OnSessionEstablished, mqtt.OnDisconnect, mqtt.OnSubscribed, mqtt.OnUnsubscribed, mqtt.OnPublish:
 		return true
 	default:
 		return false

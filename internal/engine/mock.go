@@ -2,14 +2,9 @@ package engine
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
-	"mime"
 	"net/http"
-	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -106,8 +101,23 @@ func (e *Engine) handleMock(w http.ResponseWriter, r *http.Request, projectID st
 }
 
 func (e *Engine) handleHTTP(w http.ResponseWriter, r *http.Request, project *compiledProject, cr *compiledRoute, params map[string]string, body string, start time.Time) {
-	resp := cr.route.Response
+	resp := cr.selectResponse()
+	if resp == nil {
+		resp = cr.route.Response
+	}
+	if resp == nil {
+		e.writeNotFound(w, r, project, body, start)
+		return
+	}
 	if resp.DelayMs > 0 && !sleepWithContext(r.Context(), e.ctx, time.Duration(resp.DelayMs)*time.Millisecond) {
+		return
+	}
+	if cr.proxy != nil {
+		e.handleHTTPProxy(w, r, project, cr, body, start)
+		return
+	}
+	if resp.Drop {
+		e.handleHTTPDrop(w, r, project, cr, body, start)
 		return
 	}
 
@@ -158,96 +168,6 @@ func renderResponseHeaders(configured map[string]string, data tmpl.Data) (map[st
 		headers[key] = renderedValue
 	}
 	return headers, nil
-}
-
-// handleHTTPFile 以流式方式返回本地响应文件，不把文件内容读入内存或日志。
-func (e *Engine) handleHTTPFile(w http.ResponseWriter, r *http.Request, project *compiledProject, cr *compiledRoute, resp *config.HTTPResponse, headers map[string]string, body string, start time.Time) {
-	filePath := e.responseFilePath(resp.BodyFile)
-	file, err := os.Open(filePath)
-	if err != nil {
-		reason := err.Error()
-		if os.IsNotExist(err) {
-			reason = "响应文件不存在"
-		}
-		e.writeFileError(w, r, project, cr, resp.BodyFile, reason, body, start)
-		return
-	}
-	defer file.Close()
-
-	info, err := file.Stat()
-	if err != nil {
-		e.writeFileError(w, r, project, cr, resp.BodyFile, err.Error(), body, start)
-		return
-	}
-	if info.IsDir() {
-		e.writeFileError(w, r, project, cr, resp.BodyFile, "路径是目录，不是文件", body, start)
-		return
-	}
-
-	hasContentType := false
-	for key, value := range headers {
-		w.Header().Set(key, value)
-		if strings.EqualFold(key, "Content-Type") {
-			hasContentType = true
-		}
-	}
-	if !hasContentType {
-		contentType := mime.TypeByExtension(filepath.Ext(filePath))
-		if contentType == "" {
-			contentType = "application/octet-stream"
-		}
-		if (strings.HasPrefix(contentType, "text/") || contentType == "application/json") && !strings.Contains(contentType, "charset") {
-			contentType += "; charset=utf-8"
-		}
-		w.Header().Set("Content-Type", contentType)
-		headers["Content-Type"] = contentType
-	}
-	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
-	w.WriteHeader(resp.Status)
-	_, _ = io.Copy(w, file)
-
-	e.recordLog(project, r, body, logResult{
-		Protocol:        config.ProtocolHTTP,
-		Method:          r.Method,
-		Status:          resp.Status,
-		Matched:         true,
-		RouteID:         cr.route.ID,
-		RouteName:       cr.route.Name,
-		ResponseHeaders: headers,
-		ResponseBody:    fmt.Sprintf("[文件响应] %s（%s）", resp.BodyFile, formatFileSize(info.Size())),
-	})
-}
-
-func (e *Engine) writeFileError(w http.ResponseWriter, r *http.Request, project *compiledProject, cr *compiledRoute, bodyFile, reason, body string, start time.Time) {
-	payload, _ := json.Marshal(map[string]string{
-		"error": "读取响应文件失败: " + reason,
-		"file":  bodyFile,
-	})
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(http.StatusInternalServerError)
-	_, _ = w.Write(payload)
-	slog.Warn("读取响应文件失败", "route", cr.route.Name, "file", bodyFile, "reason", reason)
-	e.recordLog(project, r, body, logResult{
-		Protocol:        config.ProtocolHTTP,
-		Method:          r.Method,
-		Status:          http.StatusInternalServerError,
-		Matched:         true,
-		RouteID:         cr.route.ID,
-		RouteName:       cr.route.Name,
-		ResponseHeaders: map[string]string{"Content-Type": "application/json; charset=utf-8"},
-		ResponseBody:    string(payload),
-	})
-}
-
-func formatFileSize(size int64) string {
-	switch {
-	case size >= 1<<20:
-		return fmt.Sprintf("%.2f MB", float64(size)/(1<<20))
-	case size >= 1<<10:
-		return fmt.Sprintf("%.1f KB", float64(size)/(1<<10))
-	default:
-		return fmt.Sprintf("%d B", size)
-	}
 }
 
 func (e *Engine) writeNotFound(w http.ResponseWriter, r *http.Request, project *compiledProject, body string, start time.Time) {
@@ -341,100 +261,6 @@ func (e *Engine) recordWSLog(project *compiledProject, cr *compiledRoute, r *htt
 		entry.RequestHeaders = flattenHeaders(r.Header)
 	}
 	e.logs.Add(entry)
-}
-
-func (e *Engine) handleSSE(w http.ResponseWriter, r *http.Request, project *compiledProject, cr *compiledRoute, params map[string]string, body string, start time.Time) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		http.Error(w, "当前响应不支持流式推送", http.StatusInternalServerError)
-		return
-	}
-	header := w.Header()
-	header.Set("Content-Type", "text/event-stream; charset=utf-8")
-	header.Set("Cache-Control", "no-cache")
-	header.Set("Connection", "keep-alive")
-	header.Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
-
-	plan := make([]config.SSEEvent, 0)
-	for _, event := range cr.route.SSE.Events {
-		count := event.Count
-		if count <= 0 {
-			count = 1
-		}
-		for i := 0; i < count; i++ {
-			plan = append(plan, event)
-		}
-	}
-
-	sent := 0
-	summary := ""
-	for idx, event := range plan {
-		if e.isStopped(r) {
-			break
-		}
-		seq := idx + 1
-		data := e.buildTemplateData(r, params, body, "", seq)
-		idText, errID := tmpl.Render(event.ID, data)
-		eventText, errEvent := tmpl.Render(event.Event, data)
-		payload, errData := tmpl.Render(event.Data, data)
-		if err := firstError(errID, errEvent, errData); err != nil {
-			fmt.Fprintf(w, "event: error\ndata: %s\n\n", strings.ReplaceAll(err.Error(), "\n", " "))
-			flusher.Flush()
-			summary = "SSE 模板渲染失败: " + err.Error()
-			break
-		}
-		writeSSEEvent(w, idText, eventText, payload)
-		flusher.Flush()
-		sent++
-		summary = fmt.Sprintf("已发送 %d 条 SSE 事件，最后一条: %s", sent, payload)
-
-		if idx < len(plan)-1 && event.IntervalMs > 0 {
-			if !sleepWithContext(r.Context(), e.ctx, time.Duration(event.IntervalMs)*time.Millisecond) {
-				break
-			}
-		}
-	}
-
-	e.recordLog(project, r, body, logResult{
-		Protocol:        config.ProtocolSSE,
-		Method:          r.Method,
-		Status:          http.StatusOK,
-		Matched:         true,
-		RouteID:         cr.route.ID,
-		RouteName:       cr.route.Name,
-		ResponseHeaders: map[string]string{"Content-Type": "text/event-stream; charset=utf-8"},
-		ResponseBody:    summary,
-	})
-}
-
-func firstError(errs ...error) error {
-	for _, err := range errs {
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func writeSSEEvent(w io.Writer, id, event, data string) {
-	if event != "" {
-		fmt.Fprintf(w, "event: %s\n", sanitizeSSELine(event))
-	}
-	if id != "" {
-		fmt.Fprintf(w, "id: %s\n", sanitizeSSELine(id))
-	}
-	for _, line := range strings.Split(data, "\n") {
-		line = strings.TrimSuffix(line, "\r")
-		fmt.Fprintf(w, "data: %s\n", line)
-	}
-	fmt.Fprint(w, "\n")
-}
-
-func sanitizeSSELine(value string) string {
-	value = strings.ReplaceAll(value, "\r", "")
-	return strings.ReplaceAll(value, "\n", " ")
 }
 
 func (e *Engine) buildTemplateData(r *http.Request, params map[string]string, body, message string, seq int) tmpl.Data {

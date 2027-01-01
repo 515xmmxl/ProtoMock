@@ -54,7 +54,44 @@ func newRootCmd() *cobra.Command {
 	cmd.Flags().IntVar(&opts.mockPort, "mock-port", 0, "模拟服务端口（覆盖首个项目的端口）")
 	cmd.Flags().IntVar(&opts.adminPort, "admin-port", 0, "管理台端口（覆盖配置文件）")
 	cmd.Flags().BoolVar(&opts.open, "open", true, "启动后自动打开浏览器管理台")
-	cmd.AddCommand(newInitCmd(), newVersionCmd())
+	cmd.AddCommand(newInitCmd(), newValidateCmd(), newVersionCmd())
+	return cmd
+}
+
+func newValidateCmd() *cobra.Command {
+	var path string
+	cmd := &cobra.Command{
+		Use:   "validate",
+		Short: "校验配置文件是否合法（不启动服务）",
+		Args:  cobra.NoArgs,
+		RunE: func(_ *cobra.Command, _ []string) error {
+			cfgPath, err := resolveConfigPath(path)
+			if err != nil {
+				return err
+			}
+			if _, statErr := os.Stat(cfgPath); statErr != nil {
+				if errors.Is(statErr, os.ErrNotExist) {
+					return fmt.Errorf("配置文件不存在: %s", cfgPath)
+				}
+				return fmt.Errorf("读取配置文件 %s 失败: %w", cfgPath, statErr)
+			}
+			cfg, err := config.Load(cfgPath)
+			if err != nil {
+				return fmt.Errorf("配置校验失败: %w", err)
+			}
+			routes := 0
+			mqttProjects := 0
+			for i := range cfg.Projects {
+				routes += len(cfg.Projects[i].Routes)
+				if cfg.Projects[i].MQTT != nil && cfg.Projects[i].MQTT.Enabled {
+					mqttProjects++
+				}
+			}
+			fmt.Printf("配置校验通过: %s（项目 %d 个，路由 %d 条，启用 MQTT 的项目 %d 个）\n", cfgPath, len(cfg.Projects), routes, mqttProjects)
+			return nil
+		},
+	}
+	cmd.Flags().StringVarP(&path, "config", "c", "", "配置文件路径（默认当前目录 protomock.yaml 或用户配置目录）")
 	return cmd
 }
 

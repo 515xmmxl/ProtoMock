@@ -23,6 +23,7 @@
 .sub-label {
   color: var(--muted);
   font-size: 12px;
+  font-weight: 500;
 }
 
 .sub-label {
@@ -82,6 +83,12 @@ textarea {
   color: var(--text);
   outline: none;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+/* 单行控件统一高度，保证同一行的输入框、下拉框与复选框基线对齐 */
+input:not([type='checkbox']):not([type='radio']),
+select {
+  min-height: 36px;
 }
 
 input:focus,
@@ -161,17 +168,22 @@ textarea.code {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 22px 0 12px;
-  padding-top: 16px;
-  border-top: 1px dashed var(--border);
+  margin: 24px 0 12px;
+  font-size: 14px;
   font-weight: 600;
-  color: #cbd5e1;
+  color: #dbe4f3;
+}
+
+.section-title::before {
+  content: '';
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--accent);
 }
 
 .section-title:first-child {
   margin-top: 0;
-  padding-top: 0;
-  border-top: none;
 }
 
 .grid-2 {

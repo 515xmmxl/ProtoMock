@@ -24,6 +24,7 @@ const (
 )
 
 type updateSource struct {
+	name    string
 	apiURL  string
 	webBase string
 }
@@ -38,6 +39,7 @@ type Info struct {
 	PublishedAt string `json:"published_at,omitempty"`
 	Notes       string `json:"notes,omitempty"`
 	DownloadURL string `json:"download_url,omitempty"`
+	Source      string `json:"source,omitempty"`
 	Error       string `json:"error,omitempty"`
 	CheckedAt   string `json:"checked_at,omitempty"`
 }
@@ -59,8 +61,8 @@ func NewChecker(current string) *Checker {
 	return &Checker{
 		current: strings.TrimSpace(current),
 		sources: []updateSource{
-			{apiURL: giteeEndpoint, webBase: giteeWebBase},
-			{apiURL: githubEndpoint, webBase: githubWebBase},
+			{name: "gitee", apiURL: giteeEndpoint, webBase: giteeWebBase},
+			{name: "github", apiURL: githubEndpoint, webBase: githubWebBase},
 		},
 		client: &http.Client{Timeout: requestTimeout},
 		ttl:    defaultTTL,
@@ -91,6 +93,7 @@ func (c *Checker) Check(ctx context.Context, force bool) Info {
 			info.PublishedAt = latest.PublishedAt
 			info.Notes = truncateNotes(latest.Notes)
 			info.DownloadURL = latest.DownloadURL
+			info.Source = latest.Source
 			info.HasUpdate = compareVersions(c.current, latest.Version) < 0
 		}
 	}
@@ -107,6 +110,8 @@ type releaseData struct {
 	PublishedAt string
 	Notes       string
 	DownloadURL string
+	Source      string
+	hasAsset    bool
 }
 
 type releaseAPIResponse struct {
@@ -122,15 +127,27 @@ type releaseAPIResponse struct {
 	} `json:"assets"`
 }
 
-// fetchLatest 按优先级尝试各更新源，任一源成功即返回，全部失败时汇总错误。
+// fetchLatest 按优先级尝试各更新源：优先采用提供当前平台安装包的源（Gitee 优先，加速国内下载）；
+// 当前源缺少匹配资产时继续尝试后续源并取版本更高者，全部失败时汇总错误。
 func (c *Checker) fetchLatest(ctx context.Context) (*releaseData, error) {
+	var best *releaseData
 	failures := make([]string, 0, len(c.sources))
 	for _, source := range c.sources {
 		data, err := c.fetchFrom(ctx, source)
-		if err == nil {
-			return data, nil
+		if err != nil {
+			failures = append(failures, err.Error())
+			continue
 		}
-		failures = append(failures, err.Error())
+		if best == nil || compareVersions(data.Version, best.Version) > 0 {
+			best = data
+		}
+		// 已找到匹配当前平台的下载地址，直接采用，避免继续访问可能较慢的更新源
+		if best.hasAsset {
+			return best, nil
+		}
+	}
+	if best != nil {
+		return best, nil
 	}
 	if len(failures) == 0 {
 		return nil, fmt.Errorf("未配置更新源")
@@ -182,6 +199,7 @@ func (c *Checker) fetchFrom(ctx context.Context, source updateSource) (*releaseD
 		ReleaseName: strings.TrimSpace(release.Name),
 		PublishedAt: publishedAt,
 		Notes:       release.Body,
+		Source:      source.name,
 	}
 	if result.ReleaseName == "" {
 		result.ReleaseName = "ProtoMock " + release.TagName
@@ -191,7 +209,9 @@ func (c *Checker) fetchFrom(ctx context.Context, source updateSource) (*releaseD
 		assets = append(assets, releaseAsset{Name: asset.Name, URL: asset.BrowserDownloadURL})
 	}
 	result.DownloadURL = selectDownloadURL(assets)
-	if result.DownloadURL == "" {
+	if result.DownloadURL != "" {
+		result.hasAsset = true
+	} else {
 		result.DownloadURL = result.ReleaseURL
 	}
 	return result, nil

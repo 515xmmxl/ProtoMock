@@ -43,6 +43,21 @@ func NewLogHub() *LogHub {
 	return &LogHub{limit: maxLogEntries, subs: make(map[chan LogEntry]struct{})}
 }
 
+// SetLimit 调整日志保留条数上限并立即裁剪已有记录。
+func (h *LogHub) SetLimit(limit int) {
+	if limit <= 0 {
+		limit = maxLogEntries
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.limit = limit
+	if len(h.entries) > limit {
+		trimmed := make([]LogEntry, limit)
+		copy(trimmed, h.entries[len(h.entries)-limit:])
+		h.entries = trimmed
+	}
+}
+
 func (h *LogHub) Add(entry LogEntry) LogEntry {
 	h.mu.Lock()
 	defer h.mu.Unlock()

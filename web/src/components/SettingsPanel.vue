@@ -7,6 +7,7 @@ const props = defineProps<{
   config: Config
   health: Health | null
   saving: boolean
+  dirty?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -53,6 +54,7 @@ const firstProjectMQTTURL = computed(() => {
         </p>
       </div>
       <div class="panel-actions">
+        <span v-if="dirty" class="unsaved-hint">有未保存修改</span>
         <button
           class="btn ghost"
           type="button"
@@ -82,6 +84,17 @@ const firstProjectMQTTURL = computed(() => {
         </div>
         <div class="hint">
           修改管理台地址或端口保存后，服务会自动切换到新地址，页面将跟随跳转；若新端口被占用会提示错误并保留原有监听。
+        </div>
+
+        <div class="section-title">请求日志</div>
+        <div class="field-row">
+          <label class="field port-field">
+            <span>保留条数上限</span>
+            <input v-model.number="config.log_limit" type="number" min="1" max="10000" placeholder="500" />
+          </label>
+        </div>
+        <div class="hint">
+          日志仅保存在内存中，超过上限后自动丢弃最旧记录（默认 500 条）；保存后立即生效。手工编辑配置文件保存后也会自动热重载。
         </div>
 
         <div class="section-title">模拟服务项目</div>

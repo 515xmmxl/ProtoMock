@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { parseRouteImportFile } from '../routeImport'
 import type { Config, Project, Route } from '../types'
 import MQTTEditor from './MQTTEditor.vue'
 import ProjectEditor from './ProjectEditor.vue'
@@ -10,17 +11,35 @@ const props = defineProps<{
   configPath: string
   saving: boolean
   projectId: string
+  dirty?: boolean
+  focusRouteId?: string
 }>()
 
 const emit = defineEmits<{
   save: []
   'update:projectId': [value: string]
+  notify: [kind: 'ok' | 'error', text: string]
 }>()
 
 const selectedRouteId = ref('')
 const view = ref<'route' | 'project' | 'mqtt'>('route')
 const dragRouteId = ref<string | null>(null)
 const dragTarget = ref<{ id: string; position: 'before' | 'after' } | null>(null)
+const routeSearch = ref('')
+const routeProtocolFilter = ref<'all' | 'http' | 'sse' | 'websocket'>('all')
+const importInput = ref<HTMLInputElement | null>(null)
+const importing = ref(false)
+
+const filterActive = computed(() => routeSearch.value.trim() !== '' || routeProtocolFilter.value !== 'all')
+const visibleRoutes = computed<Route[]>(() => {
+  const keyword = routeSearch.value.trim().toLowerCase()
+  return projectRoutes.value.filter((route) => {
+    if (routeProtocolFilter.value !== 'all' && route.protocol !== routeProtocolFilter.value) return false
+    if (!keyword) return true
+    const haystack = [route.name, route.path, route.method].filter(Boolean).join(' ').toLowerCase()
+    return haystack.includes(keyword)
+  })
+})
 
 const currentProject = computed<Project | undefined>(
   () => props.config.projects.find((project) => project.id === props.projectId) ?? props.config.projects[0],
@@ -54,9 +73,61 @@ watch(
   },
 )
 
+watch(
+  () => props.focusRouteId,
+  (id) => {
+    if (!id) return
+    if (projectRoutes.value.some((route) => route.id === id)) {
+      selectedRouteId.value = id
+      view.value = 'route'
+    }
+  },
+)
+
 function selectProject(event: Event) {
   emit('update:projectId', (event.target as HTMLSelectElement).value)
   view.value = 'route'
+}
+
+function triggerImport() {
+  importInput.value?.click()
+}
+
+async function onImportFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  const project = currentProject.value
+  if (!file || !project || importing.value) return
+  importing.value = true
+  try {
+    const result = await parseRouteImportFile(file)
+    const count = result.routes.length
+    if (count === 0) {
+      emit('notify', 'error', '没有解析到可导入的接口')
+      return
+    }
+    const targetName = project.name || '当前项目'
+    if (!window.confirm(`从「${file.name}」解析到 ${count} 条路由，导入到项目「${targetName}」？导入后需保存并应用才会生效。`)) {
+      return
+    }
+    const existingIds = new Set(project.routes.map((route) => route.id))
+    for (const route of result.routes) {
+      if (existingIds.has(route.id)) {
+        route.id = newRouteId(project)
+      }
+      existingIds.add(route.id)
+      project.routes.push(route)
+    }
+    selectedRouteId.value = result.routes[0].id
+    view.value = 'route'
+    const warning = result.warnings.length > 0 ? `（${result.warnings[0]}）` : ''
+    emit('notify', 'ok', `已导入 ${count} 条路由${warning}，保存并应用后生效`)
+  } catch (err) {
+    emit('notify', 'error', err instanceof Error ? err.message : String(err))
+  } finally {
+    importing.value = false
+  }
 }
 
 function openProjectSettings() {
@@ -168,6 +239,11 @@ function toggleRoute(route: Route) {
 }
 
 function startRouteDrag(route: Route, event: DragEvent) {
+  // 筛选状态下列表顺序不完整，禁用拖拽排序避免错位
+  if (filterActive.value) {
+    event.preventDefault()
+    return
+  }
   dragRouteId.value = route.id
   if (event.dataTransfer) {
     event.dataTransfer.effectAllowed = 'move'
@@ -255,6 +331,7 @@ function methodLabel(route: Route): string {
         </p>
       </div>
       <div class="panel-actions">
+        <span v-if="dirty" class="unsaved-hint">有未保存修改</span>
         <button
           class="btn ghost"
           type="button"
@@ -318,12 +395,34 @@ function methodLabel(route: Route): string {
         </button>
 
         <div class="route-list-head">
-          <span>路由列表（{{ projectRoutes.length }}）</span>
-          <button class="btn primary small" type="button" :disabled="!currentProject" @click="addRoute">+ 新增</button>
+          <span>路由列表（{{ filterActive ? `${visibleRoutes.length}/${projectRoutes.length}` : projectRoutes.length }}）</span>
+          <div class="route-list-actions">
+            <button class="btn ghost small" type="button" :disabled="!currentProject || importing" @click="triggerImport">
+              {{ importing ? '导入中' : '导入' }}
+            </button>
+            <button class="btn primary small" type="button" :disabled="!currentProject" @click="addRoute">+ 新增</button>
+            <input
+              ref="importInput"
+              class="visually-hidden"
+              type="file"
+              accept=".json,.yaml,.yml,.har"
+              @change="onImportFileChange"
+            />
+          </div>
+        </div>
+        <div class="route-filter">
+          <input v-model="routeSearch" class="route-search" placeholder="搜索名称、路径或方法" />
+          <select v-model="routeProtocolFilter" class="route-protocol-filter" aria-label="按协议筛选">
+            <option value="all">全部</option>
+            <option value="http">HTTP</option>
+            <option value="sse">SSE</option>
+            <option value="websocket">WS</option>
+          </select>
         </div>
         <div v-if="projectRoutes.length === 0" class="empty">当前项目还没有路由，点击“新增”创建第一条。</div>
+        <div v-else-if="visibleRoutes.length === 0" class="empty">没有匹配的路由，试试调整搜索关键词或协议筛选。</div>
         <div
-          v-for="route in projectRoutes"
+          v-for="route in visibleRoutes"
           :key="route.id"
           :class="[
             'route-item',
@@ -340,8 +439,9 @@ function methodLabel(route: Route): string {
         >
           <span
             class="route-drag-handle"
-            draggable="true"
-            title="拖拽调整匹配顺序"
+            :class="{ disabled: filterActive }"
+            :draggable="!filterActive"
+            :title="filterActive ? '筛选状态下不可拖拽排序' : '拖拽调整匹配顺序'"
             @dragstart="startRouteDrag(route, $event)"
             @dragend="endRouteDrag"
           >⋮⋮</span>
@@ -363,7 +463,7 @@ function methodLabel(route: Route): string {
           </button>
         </div>
         <div v-if="projectRoutes.length > 0" class="hint route-list-hint">
-          按列表顺序匹配，第一条命中生效；拖拽左侧手柄调整顺序，关闭开关的停用路由保留配置但不参与匹配。
+          按列表顺序匹配，第一条命中生效；拖拽左侧手柄调整顺序（筛选状态下不可拖拽），关闭开关的停用路由保留配置但不参与匹配。
         </div>
       </aside>
 

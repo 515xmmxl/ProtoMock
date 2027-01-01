@@ -111,10 +111,8 @@ func (e *Engine) handleWebSocket(w http.ResponseWriter, r *http.Request, project
 		text := string(payload)
 		e.recordWSLog(project, cr, r, "receive", text, 0)
 
-		for _, rule := range cr.route.WebSocket.OnMessage {
-			if rule.Match != "*" && rule.Match != text {
-				continue
-			}
+		// 按配置顺序只应用第一条命中的规则（正则 / 精确匹配 / JSON 字段匹配）
+		if rule, matched := cr.matchWSMessage(text); matched {
 			if rule.DelayMs > 0 && !sleepWithContext(r.Context(), e.ctx, time.Duration(rule.DelayMs)*time.Millisecond) {
 				return
 			}
@@ -129,15 +127,12 @@ func (e *Engine) handleWebSocket(w http.ResponseWriter, r *http.Request, project
 				rendered, renderErr := tmpl.Render(rule.Send, e.buildTemplateData(r, params, body, text, replySeq))
 				if renderErr != nil {
 					slog.Warn("WebSocket 消息模板渲染失败", "route", cr.route.Name, "err", renderErr)
-					break
-				}
-				if writeErr := writeWS(ctx, conn, websocket.MessageText, rendered); writeErr != nil {
+				} else if writeErr := writeWS(ctx, conn, websocket.MessageText, rendered); writeErr != nil {
 					return
+				} else {
+					e.recordWSLog(project, cr, r, "send", rendered, 0)
 				}
-				e.recordWSLog(project, cr, r, "send", rendered, 0)
 			}
-			// 按配置顺序只应用第一条命中的规则
-			break
 		}
 	}
 

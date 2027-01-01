@@ -9,12 +9,22 @@ import (
 const defaultMQTTPort = 1883
 
 // MQTTConfig 描述项目级 MQTT Broker 监听与触发规则，独立于 HTTP/SSE/WebSocket 路由。
+// Username 为空时保持匿名连接；配置用户名后客户端必须使用相同用户名与密码连接。
 type MQTTConfig struct {
 	Enabled     bool                `json:"enabled" yaml:"enabled"`
 	Port        int                 `json:"port" yaml:"port"`
+	Username    string              `json:"username,omitempty" yaml:"username,omitempty"`
+	Password    string              `json:"password,omitempty" yaml:"password,omitempty"`
+	ACL         *MQTTACL            `json:"acl,omitempty" yaml:"acl,omitempty"`
 	OnConnect   []MQTTPushRule      `json:"on_connect,omitempty" yaml:"on_connect,omitempty"`
 	OnSubscribe []MQTTSubscribeRule `json:"on_subscribe,omitempty" yaml:"on_subscribe,omitempty"`
 	OnPublish   []MQTTPublishRule   `json:"on_publish,omitempty" yaml:"on_publish,omitempty"`
+}
+
+// MQTTACL 描述认证用户允许访问的主题范围；对应列表为空表示该方向不限制。
+type MQTTACL struct {
+	Publish   []string `json:"publish,omitempty" yaml:"publish,omitempty"`
+	Subscribe []string `json:"subscribe,omitempty" yaml:"subscribe,omitempty"`
 }
 
 // MQTTPushRule 描述客户端连接后向目标主题发送一次或周期推送。
@@ -59,6 +69,11 @@ func normalizeMQTT(project *Project) {
 	if m.Port == 0 {
 		m.Port = defaultMQTTPort
 	}
+	m.Username = strings.TrimSpace(m.Username)
+	if m.ACL != nil {
+		m.ACL.Publish = trimMQTTFilters(m.ACL.Publish)
+		m.ACL.Subscribe = trimMQTTFilters(m.ACL.Subscribe)
+	}
 	for i := range m.OnConnect {
 		m.OnConnect[i].Topic = strings.TrimSpace(m.OnConnect[i].Topic)
 	}
@@ -80,6 +95,21 @@ func validateMQTT(m *MQTTConfig, projectLabel string) error {
 	prefix := fmt.Sprintf("项目 %q 的 mqtt", projectLabel)
 	if m.Port < 1 || m.Port > 65535 {
 		return fmt.Errorf("%s.port 必须在 1-65535 之间: %d", prefix, m.Port)
+	}
+	if m.Username != "" && m.Password == "" {
+		return fmt.Errorf("%s.username 已配置时必须同时配置 password", prefix)
+	}
+	if m.ACL != nil {
+		for i, filter := range m.ACL.Publish {
+			if !ValidMQTTTopicFilter(filter) {
+				return fmt.Errorf("%s.acl.publish[%d] 主题过滤器非法: %q", prefix, i, filter)
+			}
+		}
+		for i, filter := range m.ACL.Subscribe {
+			if !ValidMQTTTopicFilter(filter) {
+				return fmt.Errorf("%s.acl.subscribe[%d] 主题过滤器非法: %q", prefix, i, filter)
+			}
+		}
 	}
 	for i := range m.OnConnect {
 		rule := &m.OnConnect[i]
@@ -115,6 +145,19 @@ func validateMQTT(m *MQTTConfig, projectLabel string) error {
 		}
 	}
 	return nil
+}
+
+func trimMQTTFilters(filters []string) []string {
+	if len(filters) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(filters))
+	for _, item := range filters {
+		if trimmed := strings.TrimSpace(item); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func validateMQTTTarget(ruleLabel, topic, payload string, qos int) error {

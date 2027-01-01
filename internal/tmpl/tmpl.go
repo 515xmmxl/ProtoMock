@@ -49,7 +49,7 @@ func Render(source string, data Data) (string, error) {
 			return data.Headers[textproto.CanonicalMIMEHeaderKey(key)]
 		},
 		"body": func() string { return data.Body },
-		"json": func(key string) string { return jsonField(data.Body, key) },
+		"json": func(key string) string { return JSONField(data.Body, key) },
 		"lookup": func(file, field, value string) (string, error) {
 			return lookupJSONFile(data.BaseDir, file, field, value)
 		},
@@ -84,8 +84,8 @@ func formatNow(now time.Time, layout ...string) string {
 	return now.Format(format)
 }
 
-// jsonField 读取请求体 JSON 中指定字段的文本值，支持点号分隔的嵌套路径；缺失或非法 JSON 返回空字符串。
-func jsonField(body, key string) string {
+// JSONField 读取 JSON 文本中指定字段的文本值，支持点号分隔的嵌套路径；缺失或非法 JSON 返回空字符串。
+func JSONField(body, key string) string {
 	if strings.TrimSpace(body) == "" || key == "" {
 		return ""
 	}

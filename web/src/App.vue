@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from './api'
 import type { SaveConfigResult } from './api'
-import { copyText, projectBaseURL } from './utils'
-import type { Config, Health, Project, UpdateInfo } from './types'
+import { configSnapshot, copyText, projectBaseURL } from './utils'
+import { validateConfig } from './validate'
+import type { Config, Health, LogEntry, Project, Route, UpdateInfo } from './types'
 import RoutesPanel from './components/RoutesPanel.vue'
 import LogsPanel from './components/LogsPanel.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
@@ -26,8 +27,14 @@ const loading = ref(true)
 const loadError = ref('')
 const saving = ref(false)
 const currentProjectId = ref('')
+const focusRouteId = ref('')
+const savedSnapshot = ref('')
+const validationErrors = ref<string[]>([])
 const toast = ref<{ kind: 'ok' | 'error'; text: string } | null>(null)
 let toastTimer: number | undefined
+
+// 当前配置与最近一次加载/保存的快照不一致时视为有未保存修改
+const dirty = computed(() => Boolean(config.value && savedSnapshot.value && configSnapshot(config.value) !== savedSnapshot.value))
 
 const DISMISSED_UPDATE_KEY = 'protomock:dismissed-update'
 const updateInfo = ref<UpdateInfo | null>(null)
@@ -76,7 +83,8 @@ async function checkUpdate(manual = false) {
         } catch {
           // 忽略本地存储异常
         }
-        notify('ok', `发现新版本 v${info.latest}`)
+        const sourceLabel = info.source === 'gitee' ? '，Gitee 镜像' : ''
+        notify('ok', `发现新版本 v${info.latest}${sourceLabel}`)
       }
       return
     }
@@ -138,6 +146,7 @@ async function load() {
     const [healthData, configData] = await Promise.all([api.health(), api.getConfig()])
     health.value = healthData
     config.value = configData
+    savedSnapshot.value = configSnapshot(configData)
   } catch (err) {
     loadError.value = err instanceof Error ? err.message : String(err)
   } finally {
@@ -147,6 +156,8 @@ async function load() {
 
 function applyConfigResult(result: SaveConfigResult, okText: string) {
   config.value = result.config
+  savedSnapshot.value = configSnapshot(result.config)
+  validationErrors.value = []
   const warnings = Array.isArray(result.warnings) ? result.warnings : []
   const adminURL = result.admin_url || ''
   if (result.admin_changed && adminURL) {
@@ -170,6 +181,13 @@ function applyConfigResult(result: SaveConfigResult, okText: string) {
 
 async function saveConfig() {
   if (!config.value || saving.value) return
+  const errors = validateConfig(config.value)
+  if (errors.length > 0) {
+    validationErrors.value = errors
+    notify('error', `配置校验未通过：${errors[0]}${errors.length > 1 ? `（共 ${errors.length} 项）` : ''}`)
+    return
+  }
+  validationErrors.value = []
   saving.value = true
   try {
     const result = await api.saveConfig(config.value)
@@ -179,6 +197,49 @@ async function saveConfig() {
   } finally {
     saving.value = false
   }
+}
+
+// 把一条 HTTP 请求日志转成可回放的路由草稿并加入当前项目
+function routeFromLog(entry: LogEntry, project: Project): Route {
+  let id = ''
+  do {
+    id = 'route-' + Math.random().toString(16).slice(2, 10)
+  } while (project.routes.some((route) => route.id === id))
+  const headers: Record<string, string> = {}
+  for (const [key, value] of Object.entries(entry.response_headers || {})) {
+    if (['content-length', 'content-encoding', 'transfer-encoding', 'connection', 'date', 'server'].includes(key.toLowerCase())) continue
+    headers[key] = value
+  }
+  return {
+    id,
+    name: `录制：${entry.method || 'GET'} ${entry.path}`,
+    protocol: 'http',
+    method: entry.method || 'GET',
+    path: entry.path || '/',
+    match: {},
+    response: {
+      status: entry.status || 200,
+      headers,
+      delay_ms: 0,
+      body: entry.response_body || '',
+    },
+  }
+}
+
+function handleSaveLogAsRoute(entry: LogEntry) {
+  const project = currentProject.value
+  if (!project) return
+  const route = routeFromLog(entry, project)
+  project.routes.push(route)
+  activeTab.value = 'routes'
+  focusRouteId.value = route.id
+  notify('ok', '已根据请求日志生成路由草稿，保存并应用后生效')
+}
+
+function handleBeforeUnload(event: BeforeUnloadEvent) {
+  if (!dirty.value) return
+  event.preventDefault()
+  event.returnValue = ''
 }
 
 async function reloadFromFile() {
@@ -235,8 +296,13 @@ async function copyCurrentMockURL() {
 }
 
 onMounted(() => {
+  window.addEventListener('beforeunload', handleBeforeUnload)
   load()
   checkUpdate(false)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', handleBeforeUnload)
 })
 </script>
 
@@ -283,7 +349,10 @@ onMounted(() => {
     <main class="main">
       <header class="topbar">
         <div class="topbar-title">
-          <h1>{{ activeLabel }}</h1>
+          <div class="topbar-heading">
+            <h1>{{ activeLabel }}</h1>
+            <span v-if="dirty" class="dirty-pill">有未保存修改</span>
+          </div>
           <span class="muted">Postman / curl / 浏览器可直接调用</span>
         </div>
         <button
@@ -302,7 +371,9 @@ onMounted(() => {
       <div v-if="showUpdateBanner && updateInfo" class="update-banner">
         <div class="update-banner-text">
           发现新版本 <strong>v{{ updateInfo.latest }}</strong>
-          <span class="muted">（当前 v{{ updateInfo.current }}）</span>
+          <span class="muted">
+            （当前 v{{ updateInfo.current }}{{ updateInfo.source === 'gitee' ? '，来源：Gitee 镜像' : '' }}）
+          </span>
         </div>
         <div class="update-banner-actions">
           <a
@@ -326,6 +397,16 @@ onMounted(() => {
         </div>
       </div>
 
+      <div v-if="validationErrors.length" class="error-box validation-box">
+        <div class="validation-head">
+          <h3>配置校验未通过（{{ validationErrors.length }} 项）</h3>
+          <button class="btn ghost small" type="button" @click="validationErrors = []">关闭</button>
+        </div>
+        <ul>
+          <li v-for="(item, index) in validationErrors" :key="index">{{ item }}</li>
+        </ul>
+      </div>
+
       <div v-if="loading" class="center-state card">正在连接 ProtoMock 管理台...</div>
       <div v-else-if="loadError" class="center-state error-box">
         <h3>加载失败</h3>
@@ -339,14 +420,18 @@ onMounted(() => {
           :config="config"
           :config-path="health?.config_path ?? ''"
           :saving="saving"
+          :dirty="dirty"
+          :focus-route-id="focusRouteId"
           @save="saveConfig"
+          @notify="notify"
         />
-        <LogsPanel v-show="activeTab === 'logs'" :health="health" />
+        <LogsPanel v-show="activeTab === 'logs'" :health="health" @save-as-route="handleSaveLogAsRoute" />
         <SettingsPanel
           v-show="activeTab === 'settings'"
           :config="config"
           :health="health"
           :saving="saving"
+          :dirty="dirty"
           @save="saveConfig"
           @reload="reloadFromFile"
           @import-config="importConfig"

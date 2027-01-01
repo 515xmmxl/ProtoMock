@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/515xmmxl/ProtoMock/internal/config"
 	"github.com/515xmmxl/ProtoMock/internal/update"
@@ -67,6 +68,11 @@ type Engine struct {
 	adminListener  net.Listener
 	adminURL       string
 	projectServers map[string]*projectServer
+
+	// 配置文件监听状态：记录最近一次已知的修改时间与大小，避免自身保存后重复触发自动重载
+	watchMu     sync.Mutex
+	watchedAt   time.Time
+	watchedSize int64
 }
 
 type projectStatus struct {
@@ -100,6 +106,7 @@ func New(cfgPath string, cfg *config.Config, version string) (*Engine, error) {
 		projectServers: make(map[string]*projectServer),
 	}
 	eng.state.Store(st)
+	eng.logs.SetLimit(cfg.LogLimit)
 	return eng, nil
 }
 
@@ -164,6 +171,7 @@ func (e *Engine) Start() error {
 		e.serveProject(ps)
 	}
 	go e.serveAdmin(adminServer, adminListener)
+	e.startConfigWatcher()
 	return nil
 }
 
@@ -421,5 +429,10 @@ func truncateText(text string, limit int) string {
 	if limit <= 0 || len(text) <= limit {
 		return text
 	}
-	return text[:limit] + "...(已截断)"
+	// 截断点回退到 UTF-8 字符起始字节，避免把中文等多字节字符切成半个
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut] + "...(已截断)"
 }

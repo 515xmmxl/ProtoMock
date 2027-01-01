@@ -21,6 +21,8 @@ func (e *Engine) adminHandler() http.Handler {
 	mux.HandleFunc("POST /api/config/import", e.handleImportConfig)
 	mux.HandleFunc("POST /api/config/export", e.handleExportConfig)
 	mux.HandleFunc("POST /api/reload", e.handleReload)
+	mux.HandleFunc("POST /api/import/routes", e.handleImportRoutes)
+	mux.HandleFunc("POST /api/mqtt/publish", e.handleMQTTPublish)
 	mux.HandleFunc("GET /api/logs", e.handleLogs)
 	mux.HandleFunc("DELETE /api/logs", e.handleClearLogs)
 	mux.HandleFunc("GET /api/logs/stream", e.handleLogStream)
@@ -161,6 +163,57 @@ func (e *Engine) handleExportConfig(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", `attachment; filename="protomock.yaml"`)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
+}
+
+// handleImportRoutes 解析 OpenAPI / HAR 文件文本并返回生成的路由草稿，不直接修改当前配置。
+func (e *Engine) handleImportRoutes(w http.ResponseWriter, r *http.Request) {
+	data, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "读取导入内容失败: " + err.Error()})
+		return
+	}
+	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	var (
+		routes   []config.Route
+		warnings []string
+	)
+	switch format {
+	case "openapi":
+		routes, warnings, err = config.ParseOpenAPI(data)
+	case "har":
+		routes, warnings, err = config.ParseHAR(data)
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format 仅支持 openapi 或 har"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"routes": routes, "warnings": warnings})
+}
+
+type mqttPublishRequest struct {
+	ProjectID string `json:"project_id"`
+	Topic     string `json:"topic"`
+	Payload   string `json:"payload"`
+	QoS       int    `json:"qos"`
+	Retain    bool   `json:"retain"`
+}
+
+// handleMQTTPublish 供管理台调试面板向指定项目的 MQTT Broker 发布消息。
+func (e *Engine) handleMQTTPublish(w http.ResponseWriter, r *http.Request) {
+	var req mqttPublishRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "解析请求 JSON 失败: " + err.Error()})
+		return
+	}
+	err := e.PublishMQTT(strings.TrimSpace(req.ProjectID), strings.TrimSpace(req.Topic), req.Payload, req.QoS, req.Retain)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (e *Engine) handleLogs(w http.ResponseWriter, _ *http.Request) {

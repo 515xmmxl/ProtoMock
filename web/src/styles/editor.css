@@ -1,0 +1,391 @@
+/* 编辑器页头、开关、规则区块与模板提示（MQTT / SSE / WebSocket 共用） */
+.editor-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.editor-head .section-title {
+  margin: 0 0 4px;
+}
+
+.editor-desc {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+/* 开关（真实 checkbox 隐藏，保留键盘与读屏可访问性） */
+.switch-field {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding-top: 2px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.switch-field input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.switch-track {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.14);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.switch-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+
+.switch-field input:checked + .switch-track {
+  background: rgba(52, 211, 153, 0.2);
+  border-color: rgba(52, 211, 153, 0.6);
+}
+
+.switch-field input:checked + .switch-track .switch-thumb {
+  transform: translateX(16px);
+  background: var(--green);
+}
+
+.switch-field input:focus-visible + .switch-track {
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.25);
+}
+
+.switch-label {
+  min-width: 40px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.switch-field input:checked ~ .switch-label {
+  color: #a7f3d0;
+}
+
+/* 规则区块 */
+.rule-section {
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(11, 17, 32, 0.34);
+}
+
+.rule-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.rule-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-weight: 600;
+  color: #dbe4f3;
+}
+
+.rule-section-title .muted {
+  font-size: 11.5px;
+  font-weight: 400;
+  letter-spacing: 0.2px;
+}
+
+.count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.rule-section-desc {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.rule-empty {
+  padding: 18px 14px;
+  border: 1px dashed var(--border);
+  border-radius: 9px;
+  background: rgba(8, 13, 25, 0.26);
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.rule-card {
+  padding: 14px;
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(17, 28, 51, 0.56);
+}
+
+.rule-card:last-of-type {
+  margin-bottom: 0;
+}
+
+.rule-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.rule-card-title {
+  color: #c7d2fe;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.rule-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 12px 14px;
+}
+
+.rule-grid > .field {
+  margin-bottom: 0;
+}
+
+.rule-grid .col-12 {
+  grid-column: span 12;
+}
+
+.rule-grid .col-8 {
+  grid-column: span 8;
+}
+
+.rule-grid .col-6 {
+  grid-column: span 6;
+}
+
+.rule-grid .col-4 {
+  grid-column: span 4;
+}
+
+.rule-grid .col-3 {
+  grid-column: span 3;
+}
+
+.rule-grid .col-2 {
+  grid-column: span 2;
+}
+
+/* 规则网格内的复选项，与单行输入框等高 */
+.check-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.check-field > span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.check-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(8, 13, 25, 0.72);
+  cursor: pointer;
+  user-select: none;
+}
+
+.check-box input {
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  padding: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.check-box span {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+/* 模板变量提示条 */
+.template-hints {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(8, 13, 25, 0.3);
+}
+
+.template-hint-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+.template-hint-label {
+  flex-shrink: 0;
+  color: #cbd5e1;
+  font-weight: 600;
+}
+
+.template-hint-row code {
+  background: rgba(99, 102, 241, 0.12);
+  color: #c7d2fe;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11.5px;
+}
+
+/* MQTT 基础配置区 */
+.mqtt-config {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  margin-bottom: 12px;
+}
+
+.mqtt-config .field {
+  margin-bottom: 0;
+}
+
+.field-label {
+  display: block;
+  margin-bottom: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.mqtt-address-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(8, 13, 25, 0.5);
+}
+
+.mqtt-address-box code {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  color: #93c5fd;
+  font-size: 12.5px;
+  word-break: break-all;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.1);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.status-pill::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.status-pill.on {
+  border-color: rgba(52, 211, 153, 0.35);
+  background: rgba(52, 211, 153, 0.14);
+  color: #6ee7b7;
+}
+
+/* MQTT 调试发布结果 */
+.publish-result {
+  margin-top: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.publish-result.ok {
+  border: 1px solid rgba(52, 211, 153, 0.4);
+  background: rgba(52, 211, 153, 0.1);
+  color: #a7f3d0;
+}
+
+.publish-result.error {
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  background: rgba(248, 113, 113, 0.1);
+  color: #fecaca;
+}
+
+@media (max-width: 900px) {
+  .rule-grid > .col-8,
+  .rule-grid > .col-6,
+  .rule-grid > .col-4,
+  .rule-grid > .col-3,
+  .rule-grid > .col-2 {
+    grid-column: span 12;
+  }
+
+  .mqtt-config {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

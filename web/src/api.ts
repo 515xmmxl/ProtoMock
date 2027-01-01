@@ -1,10 +1,23 @@
-import type { Config, Health, LogEntry, UpdateInfo } from './types'
+import type { Config, Health, LogEntry, Route, UpdateInfo } from './types'
 
 export interface SaveConfigResult {
   config: Config
   warnings: string[]
   admin_url?: string
   admin_changed?: boolean
+}
+
+export interface ImportRoutesResult {
+  routes: Route[]
+  warnings: string[]
+}
+
+export interface MQTTPublishPayload {
+  project_id: string
+  topic: string
+  payload: string
+  qos: number
+  retain: boolean
 }
 
 function errorMessage(data: unknown, status: number): string {
@@ -74,6 +87,17 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(config),
+    }),
+  importRoutes: (format: 'openapi' | 'har', text: string) =>
+    request<ImportRoutesResult>(`/api/import/routes?format=${format}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      body: text,
+    }),
+  publishMQTT: (payload: MQTTPublishPayload) =>
+    request<{ ok: boolean }>('/api/mqtt/publish', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
   getLogs: () => request<{ items: LogEntry[] }>('/api/logs'),
   clearLogs: () =>

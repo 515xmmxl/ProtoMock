@@ -67,9 +67,12 @@ func (e *Engine) UpdateConfig(next *config.Config, persist bool) (*UpdateResult,
 			e.rollbackProjectListeners(old.cfg.Projects)
 			return nil, fmt.Errorf("保存配置文件失败: %w", saveErr)
 		}
+		// 记录自身保存后的文件状态，避免配置文件监听把本次保存当作外部修改再次重载
+		e.rememberConfigStat()
 	}
 
 	e.state.Store(nextState)
+	e.logs.SetLimit(next.LogLimit)
 	for _, ps := range startList {
 		e.serveProject(ps)
 	}
@@ -318,5 +321,9 @@ func (e *Engine) ReloadFromFile() (*UpdateResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	return e.UpdateConfig(cfg, false)
+	result, err := e.UpdateConfig(cfg, false)
+	if err == nil {
+		e.rememberConfigStat()
+	}
+	return result, err
 }

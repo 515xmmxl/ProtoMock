@@ -1,9 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from '../api'
+import { buildCurl, copyText, downloadText } from '../utils'
 import type { Health, LogEntry } from '../types'
 
-defineProps<{ health: Health | null }>()
+const props = defineProps<{ health: Health | null }>()
+
+const emit = defineEmits<{
+  'save-as-route': [entry: LogEntry]
+}>()
 
 const logs = ref<LogEntry[]>([])
 const live = ref(true)
@@ -17,16 +22,40 @@ const filterOptions = [
   { value: 'websocket', label: 'WS' },
   { value: 'mqtt', label: 'MQTT' },
 ]
+const resultFilter = ref<'all' | 'unmatched' | 'error' | 'success'>('all')
+const projectFilter = ref('all')
 const search = ref('')
 const expandedId = ref<number | null>(null)
+const copiedId = ref<number | null>(null)
+let copyTimer: number | undefined
 const pageSize = 50
 const currentPage = ref(1)
 let source: EventSource | null = null
+
+const projectOptions = computed(() => {
+  const map = new Map<string, string>()
+  for (const project of props.health?.projects ?? []) {
+    map.set(project.id, project.name || project.id)
+  }
+  for (const entry of logs.value) {
+    if (entry.project_id && !map.has(entry.project_id)) {
+      map.set(entry.project_id, entry.project_name || entry.project_id)
+    }
+  }
+  return Array.from(map, ([id, name]) => ({ id, name }))
+})
 
 const filteredLogs = computed(() => {
   const keyword = search.value.trim().toLowerCase()
   return logs.value.filter((entry) => {
     if (protocolFilter.value !== 'all' && entry.protocol !== protocolFilter.value) return false
+    if (projectFilter.value !== 'all' && entry.project_id !== projectFilter.value) return false
+    if (resultFilter.value !== 'all') {
+      const failed = !entry.matched || (entry.status || 0) >= 400
+      if (resultFilter.value === 'unmatched' && entry.matched) return false
+      if (resultFilter.value === 'error' && !failed) return false
+      if (resultFilter.value === 'success' && failed) return false
+    }
     if (!keyword) return true
     const haystack = [entry.path, entry.method, entry.project_name, entry.route_name, entry.message, entry.response_body]
       .filter(Boolean)
@@ -43,7 +72,7 @@ const pagedLogs = computed(() => {
   return filteredLogs.value.slice(start, start + pageSize)
 })
 
-watch([protocolFilter, search], () => {
+watch([protocolFilter, projectFilter, resultFilter, search], () => {
   currentPage.value = 1
   expandedId.value = null
 })
@@ -95,6 +124,7 @@ function toggleLive() {
 }
 
 async function clearLogs() {
+  if (!window.confirm('确定清空全部请求日志吗？此操作不可撤销。')) return
   try {
     await api.clearLogs()
     logs.value = []
@@ -103,6 +133,30 @@ async function clearLogs() {
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)
   }
+}
+
+function projectBaseURL(entry: LogEntry): string {
+  const matched = (props.health?.projects ?? []).find((project) => project.id === entry.project_id)
+  return matched?.mock_url || props.health?.mock_url || 'http://127.0.0.1:3000'
+}
+
+async function copyCurl(entry: LogEntry) {
+  const ok = await copyText(buildCurl(entry, projectBaseURL(entry)))
+  if (!ok) {
+    error.value = '复制失败，请检查浏览器剪贴板权限'
+    return
+  }
+  copiedId.value = entry.id
+  window.clearTimeout(copyTimer)
+  copyTimer = window.setTimeout(() => {
+    copiedId.value = null
+  }, 1500)
+}
+
+function exportLogs() {
+  const now = new Date()
+  const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`
+  downloadText(`protomock-logs-${stamp}.json`, JSON.stringify(filteredLogs.value, null, 2))
 }
 
 function toggleExpand(id: number) {
@@ -189,6 +243,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   source?.close()
+  window.clearTimeout(copyTimer)
 })
 </script>
 
@@ -221,8 +276,21 @@ onBeforeUnmount(() => {
           {{ item.label }}
         </button>
       </div>
+      <select v-model="resultFilter" class="log-select" aria-label="按结果筛选">
+        <option value="all">全部结果</option>
+        <option value="success">成功</option>
+        <option value="error">失败（4xx/5xx/未命中）</option>
+        <option value="unmatched">仅未命中</option>
+      </select>
+      <select v-model="projectFilter" class="log-select" aria-label="按项目筛选">
+        <option value="all">全部项目</option>
+        <option v-for="project in projectOptions" :key="project.id" :value="project.id">
+          {{ project.name }}
+        </option>
+      </select>
       <input v-model="search" class="search-input" placeholder="搜索路径、路由、消息..." />
       <span class="muted log-count">{{ filteredLogs.length }} 条</span>
+      <button class="btn ghost small" type="button" :disabled="filteredLogs.length === 0" @click="exportLogs">导出 JSON</button>
     </div>
 
     <div v-if="error" class="error-box">{{ error }}</div>
@@ -231,8 +299,8 @@ onBeforeUnmount(() => {
       <div v-if="loading" class="empty">加载日志中...</div>
       <div v-else-if="filteredLogs.length === 0" class="empty">
         暂无日志。用 Postman、curl、浏览器、WebSocket 或 MQTT 客户端请求模拟地址后，这里会实时出现记录。
-        <div v-if="health?.projects && health.projects.length > 0" class="hint">
-          <div v-for="project in health.projects" :key="project.id">
+        <div v-if="props.health?.projects && props.health.projects.length > 0" class="hint">
+          <div v-for="project in props.health.projects" :key="project.id">
             {{ project.name }}：<code>{{ project.mock_url }}</code>
             <template v-if="project.mqtt_url"> / <code>{{ project.mqtt_url }}</code></template>
           </div>
@@ -292,6 +360,20 @@ onBeforeUnmount(() => {
             </tr>
             <tr v-if="expandedId === entry.id" class="detail-row">
               <td colspan="8">
+                <div v-if="entry.protocol === 'http' || entry.protocol === 'sse'" class="detail-actions">
+                  <button class="btn ghost small" type="button" @click="copyCurl(entry)">
+                    {{ copiedId === entry.id ? '已复制' : '复制为 curl' }}
+                  </button>
+                  <button
+                    v-if="entry.protocol === 'http'"
+                    class="btn ghost small"
+                    type="button"
+                    title="根据这条请求记录生成路由草稿并加入当前项目"
+                    @click="emit('save-as-route', entry)"
+                  >
+                    保存为路由
+                  </button>
+                </div>
                 <div v-if="hasDetail(entry)" class="log-detail">
                   <div v-if="entry.query" class="detail-block">
                     <h4>Query</h4>
