@@ -149,6 +149,9 @@ func validateProjectRoutes(project *Project, projectLabel string) error {
 				return fmt.Errorf("%s 的 match.path_regex 正则非法: %v", label, err)
 			}
 		}
+		if route.Protocol != ProtocolHTTP && (route.Proxy != "" || len(route.Responses) > 0) {
+			return fmt.Errorf("%s: 仅 HTTP 路由支持 proxy 与 responses", label)
+		}
 
 		switch route.Protocol {
 		case ProtocolHTTP:

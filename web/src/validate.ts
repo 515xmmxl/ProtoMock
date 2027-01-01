@@ -1,8 +1,12 @@
 import type { Config, HTTPResponse, Project } from './types'
 
-// 数字输入框清空后 v-model.number 会变成空字符串，需在保存前拦截，避免后端 JSON 解析报晦涩错误
+// 数字输入框清空后 v-model.number 会变成空字符串，小数也无法被后端 int 字段解析，需在保存前拦截
 function isNumberValue(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)
+}
+
+function isIntegerValue(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value)
 }
 
 function validateHTTPResponse(label: string, resp: HTTPResponse | undefined, withCount: boolean, errors: string[]) {
@@ -10,14 +14,14 @@ function validateHTTPResponse(label: string, resp: HTTPResponse | undefined, wit
     errors.push(`${label} 缺少 response`)
     return
   }
-  if (!isNumberValue(resp.status)) {
-    errors.push(`${label}：状态码必须填写数字`)
+  if (!isIntegerValue(resp.status)) {
+    errors.push(`${label}：状态码必须填写整数`)
   } else if (resp.status < 100 || resp.status > 599) {
     errors.push(`${label} 的响应状态码必须在 100-599 之间`)
   }
   if (resp.delay_ms !== undefined) {
-    if (!isNumberValue(resp.delay_ms)) {
-      errors.push(`${label}：延迟 (ms) 必须填写数字`)
+    if (!isIntegerValue(resp.delay_ms)) {
+      errors.push(`${label}：延迟 (ms) 必须填写整数`)
     } else if (resp.delay_ms < 0) {
       errors.push(`${label} 的 delay_ms 不能为负数`)
     }
@@ -26,8 +30,8 @@ function validateHTTPResponse(label: string, resp: HTTPResponse | undefined, wit
     errors.push(`${label} 的 response.body 与 response.body_file 不能同时配置`)
   }
   if (withCount) {
-    if (!isNumberValue(resp.count)) {
-      errors.push(`${label}：返回次数必须填写数字`)
+    if (!isIntegerValue(resp.count)) {
+      errors.push(`${label}：返回次数必须填写整数`)
     } else if (resp.count <= 0) {
       errors.push(`${label} 的 count 必须大于 0`)
     }
@@ -40,18 +44,18 @@ function validateMQTTRuleNumbers(
   withTiming: boolean,
   errors: string[],
 ) {
-  if (rule.qos !== undefined && (!isNumberValue(rule.qos) || !Number.isInteger(rule.qos) || rule.qos < 0 || rule.qos > 2)) {
+  if (rule.qos !== undefined && (!isIntegerValue(rule.qos) || rule.qos < 0 || rule.qos > 2)) {
     errors.push(`${label}：QoS 仅支持 0、1、2`)
   }
   if (!withTiming) return
-  if (rule.delay_ms !== undefined && (!isNumberValue(rule.delay_ms) || rule.delay_ms < 0)) {
-    errors.push(`${label}：延迟 (ms) 必须是不小于 0 的数字`)
+  if (rule.delay_ms !== undefined && (!isIntegerValue(rule.delay_ms) || rule.delay_ms < 0)) {
+    errors.push(`${label}：延迟 (ms) 必须是不小于 0 的整数`)
   }
-  if (rule.interval_ms !== undefined && (!isNumberValue(rule.interval_ms) || rule.interval_ms < 0)) {
-    errors.push(`${label}：间隔 (ms) 必须是不小于 0 的数字`)
+  if (rule.interval_ms !== undefined && (!isIntegerValue(rule.interval_ms) || rule.interval_ms < 0)) {
+    errors.push(`${label}：间隔 (ms) 必须是不小于 0 的整数`)
   }
-  if (rule.count !== undefined && (!isNumberValue(rule.count) || rule.count < 0)) {
-    errors.push(`${label}：次数必须是不小于 0 的数字`)
+  if (rule.count !== undefined && (!isIntegerValue(rule.count) || rule.count < 0)) {
+    errors.push(`${label}：次数必须是不小于 0 的整数`)
   }
 }
 
@@ -173,24 +177,24 @@ function validateProject(project: Project, index: number, endpoints: Array<{ lab
       if (events.length === 0) errors.push(`${rLabel}：SSE 至少需要一个事件`)
       events.forEach((event, idx) => {
         const eventLabel = `${rLabel} 的事件 #${idx + 1}`
-        if (event.interval_ms !== undefined && (!isNumberValue(event.interval_ms) || event.interval_ms < 0)) {
-          errors.push(`${eventLabel}：间隔 (ms) 必须是不小于 0 的数字`)
+        if (event.interval_ms !== undefined && (!isIntegerValue(event.interval_ms) || event.interval_ms < 0)) {
+          errors.push(`${eventLabel}：间隔 (ms) 必须是不小于 0 的整数`)
         }
-        if (!isNumberValue(event.count) || !Number.isInteger(event.count) || event.count < 1) {
+        if (!isIntegerValue(event.count) || event.count < 1) {
           errors.push(`${eventLabel}：次数必须是大于 0 的整数`)
         }
       })
     } else if (route.protocol === 'websocket') {
       ;(route.websocket?.on_connect || []).forEach((item, idx) => {
         const itemLabel = `${rLabel} 的连接消息 #${idx + 1}`
-        if (item.delay_ms !== undefined && (!isNumberValue(item.delay_ms) || item.delay_ms < 0)) {
-          errors.push(`${itemLabel}：延迟 (ms) 必须是不小于 0 的数字`)
+        if (item.delay_ms !== undefined && (!isIntegerValue(item.delay_ms) || item.delay_ms < 0)) {
+          errors.push(`${itemLabel}：延迟 (ms) 必须是不小于 0 的整数`)
         }
-        if (item.interval_ms !== undefined && (!isNumberValue(item.interval_ms) || item.interval_ms < 0)) {
-          errors.push(`${itemLabel}：间隔 (ms) 必须是不小于 0 的数字`)
+        if (item.interval_ms !== undefined && (!isIntegerValue(item.interval_ms) || item.interval_ms < 0)) {
+          errors.push(`${itemLabel}：间隔 (ms) 必须是不小于 0 的整数`)
         }
-        if (item.count !== undefined && (!isNumberValue(item.count) || item.count < 0)) {
-          errors.push(`${itemLabel}：次数必须是不小于 0 的数字`)
+        if (item.count !== undefined && (!isIntegerValue(item.count) || item.count < 0)) {
+          errors.push(`${itemLabel}：次数必须是不小于 0 的整数`)
         }
       })
       ;(route.websocket?.on_message || []).forEach((rule, idx) => {
@@ -200,8 +204,8 @@ function validateProject(project: Project, index: number, endpoints: Array<{ lab
         if (!rule.echo && !(rule.send || '').trim()) {
           errors.push(`${ruleLabel}：需要填写回复内容或勾选回显`)
         }
-        if (rule.delay_ms !== undefined && (!isNumberValue(rule.delay_ms) || rule.delay_ms < 0)) {
-          errors.push(`${ruleLabel}：延迟 (ms) 必须是不小于 0 的数字`)
+        if (rule.delay_ms !== undefined && (!isIntegerValue(rule.delay_ms) || rule.delay_ms < 0)) {
+          errors.push(`${ruleLabel}：延迟 (ms) 必须是不小于 0 的整数`)
         }
       })
     }

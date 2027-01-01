@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -139,12 +141,16 @@ func ParseHAR(data []byte) ([]Route, []string, error) {
 		body := entry.Response.Content.Text
 		if entry.Response.Content.Encoding == "base64" {
 			decoded, decodeErr := base64.StdEncoding.DecodeString(body)
-			if decodeErr != nil {
+			// 图片等二进制响应解码后不是合法 UTF-8 文本，留空避免写入配置后乱码或保存失败
+			if decodeErr != nil || !utf8.Valid(decoded) || bytes.ContainsRune(decoded, 0) {
 				body = ""
 				warnings = append(warnings, fmt.Sprintf("%s 的响应体为二进制内容，已留空", key))
 			} else {
 				body = string(decoded)
 			}
+		} else if body != "" && (!utf8.ValidString(body) || strings.ContainsRune(body, 0)) {
+			body = ""
+			warnings = append(warnings, fmt.Sprintf("%s 的响应体为二进制内容，已留空", key))
 		}
 		headers := make(map[string]string)
 		for _, header := range entry.Response.Headers {
