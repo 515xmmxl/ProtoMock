@@ -66,6 +66,12 @@ func (e *Engine) handleMock(w http.ResponseWriter, r *http.Request, projectID st
 		}
 	}
 
+	// 浏览器访问模拟接口时会自动请求 favicon.ico：未显式配置对应路由时静默返回 204，不写入请求日志
+	if isFaviconRequest(r) && !hasFaviconRoute(project) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
 	if isWebSocketUpgrade(r) {
 		for _, cr := range project.routes {
 			if cr.route.Protocol != config.ProtocolWebSocket {
@@ -320,6 +326,24 @@ func addCORSHeaders(w http.ResponseWriter, r *http.Request) {
 		header.Set("Access-Control-Allow-Headers", "*")
 	}
 	header.Set("Access-Control-Max-Age", "86400")
+}
+
+// isFaviconRequest 判断是否为浏览器自动发起的 favicon.ico 请求。
+func isFaviconRequest(r *http.Request) bool {
+	return r.URL.Path == "/favicon.ico" && (r.Method == http.MethodGet || r.Method == http.MethodHead)
+}
+
+// hasFaviconRoute 判断项目是否显式配置了 /favicon.ico 路由；显式配置时仍按正常路由匹配并记录日志。
+func hasFaviconRoute(project *compiledProject) bool {
+	for _, cr := range project.routes {
+		if cr.route.Protocol == config.ProtocolWebSocket {
+			continue
+		}
+		if cr.route.Path == "/favicon.ico" {
+			return true
+		}
+	}
+	return false
 }
 
 func isWebSocketUpgrade(r *http.Request) bool {
