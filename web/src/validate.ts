@@ -1,22 +1,57 @@
 import type { Config, HTTPResponse, Project } from './types'
 
+// 数字输入框清空后 v-model.number 会变成空字符串，需在保存前拦截，避免后端 JSON 解析报晦涩错误
+function isNumberValue(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
 function validateHTTPResponse(label: string, resp: HTTPResponse | undefined, withCount: boolean, errors: string[]) {
   if (!resp) {
     errors.push(`${label} 缺少 response`)
     return
   }
-  const status = Number(resp.status)
-  if (!Number.isFinite(status) || status < 100 || status > 599) {
+  if (!isNumberValue(resp.status)) {
+    errors.push(`${label}：状态码必须填写数字`)
+  } else if (resp.status < 100 || resp.status > 599) {
     errors.push(`${label} 的响应状态码必须在 100-599 之间`)
   }
-  if (Number(resp.delay_ms ?? 0) < 0) {
-    errors.push(`${label} 的 delay_ms 不能为负数`)
+  if (resp.delay_ms !== undefined) {
+    if (!isNumberValue(resp.delay_ms)) {
+      errors.push(`${label}：延迟 (ms) 必须填写数字`)
+    } else if (resp.delay_ms < 0) {
+      errors.push(`${label} 的 delay_ms 不能为负数`)
+    }
   }
   if (resp.body_file && (resp.body || '').trim() !== '') {
     errors.push(`${label} 的 response.body 与 response.body_file 不能同时配置`)
   }
-  if (withCount && Number(resp.count ?? 0) <= 0) {
-    errors.push(`${label} 的 count 必须大于 0`)
+  if (withCount) {
+    if (!isNumberValue(resp.count)) {
+      errors.push(`${label}：返回次数必须填写数字`)
+    } else if (resp.count <= 0) {
+      errors.push(`${label} 的 count 必须大于 0`)
+    }
+  }
+}
+
+function validateMQTTRuleNumbers(
+  label: string,
+  rule: { qos?: number; delay_ms?: number; interval_ms?: number; count?: number },
+  withTiming: boolean,
+  errors: string[],
+) {
+  if (rule.qos !== undefined && (!isNumberValue(rule.qos) || !Number.isInteger(rule.qos) || rule.qos < 0 || rule.qos > 2)) {
+    errors.push(`${label}：QoS 仅支持 0、1、2`)
+  }
+  if (!withTiming) return
+  if (rule.delay_ms !== undefined && (!isNumberValue(rule.delay_ms) || rule.delay_ms < 0)) {
+    errors.push(`${label}：延迟 (ms) 必须是不小于 0 的数字`)
+  }
+  if (rule.interval_ms !== undefined && (!isNumberValue(rule.interval_ms) || rule.interval_ms < 0)) {
+    errors.push(`${label}：间隔 (ms) 必须是不小于 0 的数字`)
+  }
+  if (rule.count !== undefined && (!isNumberValue(rule.count) || rule.count < 0)) {
+    errors.push(`${label}：次数必须是不小于 0 的数字`)
   }
 }
 
@@ -32,11 +67,13 @@ function isConflict(aHost: string, aPort: number, bHost: string, bPort: number):
 function validateProject(project: Project, index: number, endpoints: Array<{ label: string; host: string; port: number }>, errors: string[]) {
   const pLabel = `项目「${project.name || `#${index + 1}`}」`
   const host = (project.host || '').trim()
-  const port = Number(project.mock_port)
   if (!host) errors.push(`${pLabel}：监听地址不能为空`)
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  if (!isNumberValue(project.mock_port)) {
+    errors.push(`${pLabel}：模拟端口必须填写数字`)
+  } else if (!Number.isInteger(project.mock_port) || project.mock_port < 1 || project.mock_port > 65535) {
     errors.push(`${pLabel}：模拟端口必须在 1-65535 之间`)
   }
+  const port = isNumberValue(project.mock_port) ? project.mock_port : NaN
   for (const ep of endpoints) {
     if (isConflict(ep.host, ep.port, host, port)) {
       errors.push(`${pLabel}：监听地址 ${host}:${port} 与${ep.label}冲突`)
@@ -50,10 +87,12 @@ function validateProject(project: Project, index: number, endpoints: Array<{ lab
 
   const mqtt = project.mqtt
   if (mqtt) {
-    const mqttPort = Number(mqtt.port)
-    if (!Number.isInteger(mqttPort) || mqttPort < 1 || mqttPort > 65535) {
+    if (!isNumberValue(mqtt.port)) {
+      errors.push(`${pLabel}：MQTT 端口必须填写数字`)
+    } else if (!Number.isInteger(mqtt.port) || mqtt.port < 1 || mqtt.port > 65535) {
       errors.push(`${pLabel}：MQTT 端口必须在 1-65535 之间`)
     }
+    const mqttPort = isNumberValue(mqtt.port) ? mqtt.port : NaN
     if (mqtt.enabled) {
       for (const ep of endpoints) {
         if (isConflict(ep.host, ep.port, host, mqttPort)) {
@@ -66,18 +105,24 @@ function validateProject(project: Project, index: number, endpoints: Array<{ lab
       errors.push(`${pLabel}：配置了 MQTT 用户名时必须同时填写密码`)
     }
     ;(mqtt.on_connect || []).forEach((rule, i) => {
-      if (!(rule.topic || '').trim()) errors.push(`${pLabel} 的连接推送 #${i + 1}：目标主题不能为空`)
-      if (!rule.payload) errors.push(`${pLabel} 的连接推送 #${i + 1}：推送内容不能为空`)
+      const ruleLabel = `${pLabel} 的连接推送 #${i + 1}`
+      if (!(rule.topic || '').trim()) errors.push(`${ruleLabel}：目标主题不能为空`)
+      if (!rule.payload) errors.push(`${ruleLabel}：推送内容不能为空`)
+      validateMQTTRuleNumbers(ruleLabel, rule, true, errors)
     })
     ;(mqtt.on_subscribe || []).forEach((rule, i) => {
-      if (!(rule.match || '').trim()) errors.push(`${pLabel} 的订阅推送 #${i + 1}：订阅匹配不能为空`)
-      if (!(rule.topic || '').trim()) errors.push(`${pLabel} 的订阅推送 #${i + 1}：目标主题不能为空`)
-      if (!rule.payload) errors.push(`${pLabel} 的订阅推送 #${i + 1}：推送内容不能为空`)
+      const ruleLabel = `${pLabel} 的订阅推送 #${i + 1}`
+      if (!(rule.match || '').trim()) errors.push(`${ruleLabel}：订阅匹配不能为空`)
+      if (!(rule.topic || '').trim()) errors.push(`${ruleLabel}：目标主题不能为空`)
+      if (!rule.payload) errors.push(`${ruleLabel}：推送内容不能为空`)
+      validateMQTTRuleNumbers(ruleLabel, rule, true, errors)
     })
     ;(mqtt.on_publish || []).forEach((rule, i) => {
-      if (!(rule.match || '').trim()) errors.push(`${pLabel} 的自动回复 #${i + 1}：匹配主题不能为空`)
-      if (!(rule.topic || '').trim()) errors.push(`${pLabel} 的自动回复 #${i + 1}：回复主题不能为空`)
-      if (!rule.payload) errors.push(`${pLabel} 的自动回复 #${i + 1}：回复内容不能为空`)
+      const ruleLabel = `${pLabel} 的自动回复 #${i + 1}`
+      if (!(rule.match || '').trim()) errors.push(`${ruleLabel}：匹配主题不能为空`)
+      if (!(rule.topic || '').trim()) errors.push(`${ruleLabel}：回复主题不能为空`)
+      if (!rule.payload) errors.push(`${ruleLabel}：回复内容不能为空`)
+      validateMQTTRuleNumbers(ruleLabel, rule, false, errors)
     })
   }
 
@@ -127,14 +172,36 @@ function validateProject(project: Project, index: number, endpoints: Array<{ lab
       const events = route.sse?.events || []
       if (events.length === 0) errors.push(`${rLabel}：SSE 至少需要一个事件`)
       events.forEach((event, idx) => {
-        if (Number(event.count ?? 1) < 1) errors.push(`${rLabel} 的事件 #${idx + 1}：次数必须大于 0`)
+        const eventLabel = `${rLabel} 的事件 #${idx + 1}`
+        if (event.interval_ms !== undefined && (!isNumberValue(event.interval_ms) || event.interval_ms < 0)) {
+          errors.push(`${eventLabel}：间隔 (ms) 必须是不小于 0 的数字`)
+        }
+        if (!isNumberValue(event.count) || !Number.isInteger(event.count) || event.count < 1) {
+          errors.push(`${eventLabel}：次数必须是大于 0 的整数`)
+        }
       })
     } else if (route.protocol === 'websocket') {
+      ;(route.websocket?.on_connect || []).forEach((item, idx) => {
+        const itemLabel = `${rLabel} 的连接消息 #${idx + 1}`
+        if (item.delay_ms !== undefined && (!isNumberValue(item.delay_ms) || item.delay_ms < 0)) {
+          errors.push(`${itemLabel}：延迟 (ms) 必须是不小于 0 的数字`)
+        }
+        if (item.interval_ms !== undefined && (!isNumberValue(item.interval_ms) || item.interval_ms < 0)) {
+          errors.push(`${itemLabel}：间隔 (ms) 必须是不小于 0 的数字`)
+        }
+        if (item.count !== undefined && (!isNumberValue(item.count) || item.count < 0)) {
+          errors.push(`${itemLabel}：次数必须是不小于 0 的数字`)
+        }
+      })
       ;(route.websocket?.on_message || []).forEach((rule, idx) => {
+        const ruleLabel = `${rLabel} 的响应规则 #${idx + 1}`
         const hasMatcher = Boolean((rule.match || '').trim() || (rule.match_regex || '').trim() || Object.keys(rule.match_json || {}).length > 0)
-        if (!hasMatcher) errors.push(`${rLabel} 的响应规则 #${idx + 1}：匹配消息、正则或 JSON 字段至少填写一项`)
+        if (!hasMatcher) errors.push(`${ruleLabel}：匹配消息、正则或 JSON 字段至少填写一项`)
         if (!rule.echo && !(rule.send || '').trim()) {
-          errors.push(`${rLabel} 的响应规则 #${idx + 1}：需要填写回复内容或勾选回显`)
+          errors.push(`${ruleLabel}：需要填写回复内容或勾选回显`)
+        }
+        if (rule.delay_ms !== undefined && (!isNumberValue(rule.delay_ms) || rule.delay_ms < 0)) {
+          errors.push(`${ruleLabel}：延迟 (ms) 必须是不小于 0 的数字`)
         }
       })
     }
@@ -145,14 +212,17 @@ function validateProject(project: Project, index: number, endpoints: Array<{ lab
 export function validateConfig(config: Config): string[] {
   const errors: string[] = []
   const adminHost = (config.admin.host || '').trim()
-  const adminPort = Number(config.admin.admin_port)
   if (!adminHost) errors.push('管理台：监听地址不能为空')
-  if (!Number.isInteger(adminPort) || adminPort < 1 || adminPort > 65535) {
+  if (!isNumberValue(config.admin.admin_port)) {
+    errors.push('管理台：端口必须填写数字')
+  } else if (!Number.isInteger(config.admin.admin_port) || config.admin.admin_port < 1 || config.admin.admin_port > 65535) {
     errors.push('管理台：端口必须在 1-65535 之间')
   }
+  const adminPort = isNumberValue(config.admin.admin_port) ? config.admin.admin_port : NaN
   if (config.log_limit !== undefined) {
-    const limit = Number(config.log_limit)
-    if (!Number.isInteger(limit) || limit < 1 || limit > 10000) {
+    if (!isNumberValue(config.log_limit)) {
+      errors.push('日志保留条数必须填写数字')
+    } else if (!Number.isInteger(config.log_limit) || config.log_limit < 1 || config.log_limit > 10000) {
       errors.push('日志保留条数必须在 1-10000 之间')
     }
   }

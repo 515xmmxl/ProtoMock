@@ -227,10 +227,13 @@ function routeFromLog(entry: LogEntry, project: Project): Route {
 }
 
 function handleSaveLogAsRoute(entry: LogEntry) {
-  const project = currentProject.value
+  // 优先加入日志所属项目，避免多项目场景下误加入当前选中的其他项目
+  const projects = config.value?.projects ?? []
+  const project = projects.find((item) => item.id === entry.project_id) ?? currentProject.value
   if (!project) return
   const route = routeFromLog(entry, project)
   project.routes.push(route)
+  currentProjectId.value = project.id
   activeTab.value = 'routes'
   focusRouteId.value = route.id
   notify('ok', '已根据请求日志生成路由草稿，保存并应用后生效')

@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/textproto"
 	"net/url"
 	"sort"
 	"strings"
@@ -151,7 +152,8 @@ func ParseHAR(data []byte) ([]Route, []string, error) {
 			if name == "" || isIgnoredHARHeader(name) {
 				continue
 			}
-			headers[name] = header.Value
+			// 统一规范化为标准响应头大小写，避免与默认 Content-Type 等键重复冲突
+			headers[textproto.CanonicalMIMEHeaderKey(name)] = header.Value
 		}
 		status := entry.Response.Status
 		if status < 100 || status > 599 {
@@ -286,7 +288,7 @@ func openAPIResponseHeaders(respObj map[string]any) map[string]string {
 			}
 		}
 		if value != "" {
-			out[name] = value
+			out[textproto.CanonicalMIMEHeaderKey(name)] = value
 		}
 	}
 	if len(out) == 0 {

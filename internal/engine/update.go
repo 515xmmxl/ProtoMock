@@ -191,21 +191,32 @@ func (e *Engine) missingResponseFileWarnings(cfg *config.Config) []string {
 		project := &cfg.Projects[i]
 		for j := range project.Routes {
 			route := &project.Routes[j]
-			if route.Disabled || route.Protocol != config.ProtocolHTTP || route.Response == nil || route.Response.BodyFile == "" {
-				continue
-			}
-			info, err := os.Stat(e.responseFilePath(route.Response.BodyFile))
-			if err == nil && !info.IsDir() {
+			if route.Disabled || route.Protocol != config.ProtocolHTTP {
 				continue
 			}
 			name := route.Name
 			if name == "" {
 				name = route.Path
 			}
-			warnings = append(warnings, fmt.Sprintf("项目 %q 路由 %q 的响应文件不存在或不可读: %s", project.Name, name, route.Response.BodyFile))
+			// 代理转发路由忽略本地响应，不检查其响应文件
+			if route.Proxy == "" && route.Response != nil && route.Response.BodyFile != "" && !e.responseFileExists(route.Response.BodyFile) {
+				warnings = append(warnings, fmt.Sprintf("项目 %q 路由 %q 的响应文件不存在或不可读: %s", project.Name, name, route.Response.BodyFile))
+			}
+			for k := range route.Responses {
+				bodyFile := route.Responses[k].BodyFile
+				if bodyFile == "" || e.responseFileExists(bodyFile) {
+					continue
+				}
+				warnings = append(warnings, fmt.Sprintf("项目 %q 路由 %q 的响应 #%d 文件不存在或不可读: %s", project.Name, name, k+1, bodyFile))
+			}
 		}
 	}
 	return warnings
+}
+
+func (e *Engine) responseFileExists(bodyFile string) bool {
+	info, err := os.Stat(e.responseFilePath(bodyFile))
+	return err == nil && !info.IsDir()
 }
 
 type adminRebind struct {
