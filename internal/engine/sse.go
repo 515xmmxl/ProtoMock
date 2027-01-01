@@ -74,7 +74,7 @@ func (e *Engine) handleSSE(w http.ResponseWriter, r *http.Request, project *comp
 		RouteName:       cr.route.Name,
 		ResponseHeaders: map[string]string{"Content-Type": "text/event-stream; charset=utf-8"},
 		ResponseBody:    summary,
-	})
+	}, start)
 }
 
 func firstError(errs ...error) error {

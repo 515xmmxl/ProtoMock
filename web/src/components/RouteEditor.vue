@@ -77,12 +77,19 @@ function onProtocolChange() {
       route.sse = { events: [{ event: 'message', data: '{"seq": {{seq}}}', interval_ms: 1000, count: 3 }] }
     }
     delete route.response
+    delete route.responses
+    delete route.proxy
     delete route.websocket
   } else if (route.protocol === 'websocket') {
     route.method = ''
     if (!route.websocket) route.websocket = { on_connect: [], on_message: [{ match: '*', echo: true }] }
     delete route.response
+    delete route.responses
+    delete route.proxy
     delete route.sse
+    // WebSocket 没有请求体，清理仅 HTTP/SSE 支持的匹配条件，避免保存时校验失败
+    delete route.match.body_contains
+    delete route.match.json
   }
 }
 </script>
@@ -175,7 +182,7 @@ function onProtocolChange() {
       <input v-model="route.match.path_regex" placeholder="^/api/users/\d+$" spellcheck="false" />
     </label>
 
-    <HTTPResponseEditor v-if="route.protocol === 'http'" :route="route" />
+    <HTTPResponseEditor v-if="route.protocol === 'http'" :route="route" :config-dir="configDir" />
     <SSEEventsEditor v-else-if="route.protocol === 'sse'" :route="route" />
     <WebSocketRulesEditor v-else-if="route.protocol === 'websocket'" :route="route" />
   </div>

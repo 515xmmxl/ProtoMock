@@ -31,6 +31,12 @@ const importInput = ref<HTMLInputElement | null>(null)
 const importing = ref(false)
 
 const filterActive = computed(() => routeSearch.value.trim() !== '' || routeProtocolFilter.value !== 'all')
+
+// 新增、复制或导入路由后清空筛选，确保新路由立即出现在左侧列表中
+function clearRouteFilter() {
+  routeSearch.value = ''
+  routeProtocolFilter.value = 'all'
+}
 const visibleRoutes = computed<Route[]>(() => {
   const keyword = routeSearch.value.trim().toLowerCase()
   return projectRoutes.value.filter((route) => {
@@ -119,6 +125,7 @@ async function onImportFileChange(event: Event) {
       existingIds.add(route.id)
       project.routes.push(route)
     }
+    clearRouteFilter()
     selectedRouteId.value = result.routes[0].id
     view.value = 'route'
     const warning = result.warnings.length > 0 ? `（${result.warnings[0]}）` : ''
@@ -191,6 +198,7 @@ function newRouteId(project: Project): string {
 function addRoute() {
   const project = currentProject.value
   if (!project) return
+  clearRouteFilter()
   const route: Route = {
     id: newRouteId(project),
     name: '新路由',
@@ -214,6 +222,7 @@ function duplicateRoute() {
   const project = currentProject.value
   const source = selectedRoute.value
   if (!project || !source) return
+  clearRouteFilter()
   const copy = JSON.parse(JSON.stringify(source)) as Route
   copy.id = newRouteId(project)
   copy.name = `${source.name || source.path}（副本）`

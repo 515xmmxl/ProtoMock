@@ -61,7 +61,7 @@ func (e *Engine) handleMock(w http.ResponseWriter, r *http.Request, projectID st
 					"Access-Control-Allow-Origin":  "*",
 					"Access-Control-Allow-Methods": corsAllowMethods,
 				},
-			})
+			}, start)
 			return
 		}
 	}
@@ -155,7 +155,7 @@ func (e *Engine) handleHTTP(w http.ResponseWriter, r *http.Request, project *com
 		RouteName:       cr.route.Name,
 		ResponseHeaders: headers,
 		ResponseBody:    renderedBody,
-	})
+	}, start)
 }
 
 func renderResponseHeaders(configured map[string]string, data tmpl.Data) (map[string]string, error) {
@@ -186,7 +186,7 @@ func (e *Engine) writeNotFound(w http.ResponseWriter, r *http.Request, project *
 		Matched:         false,
 		ResponseHeaders: map[string]string{"Content-Type": "application/json; charset=utf-8"},
 		ResponseBody:    string(payload),
-	})
+	}, start)
 }
 
 func (e *Engine) writeRenderError(w http.ResponseWriter, r *http.Request, project *compiledProject, cr *compiledRoute, body string, start time.Time, err error) {
@@ -204,10 +204,10 @@ func (e *Engine) writeRenderError(w http.ResponseWriter, r *http.Request, projec
 		RouteName:       cr.route.Name,
 		ResponseHeaders: map[string]string{"Content-Type": "application/json; charset=utf-8"},
 		ResponseBody:    string(payload),
-	})
+	}, start)
 }
 
-func (e *Engine) recordLog(project *compiledProject, r *http.Request, requestBody string, result logResult) {
+func (e *Engine) recordLog(project *compiledProject, r *http.Request, requestBody string, result logResult, start time.Time) {
 	protocol := result.Protocol
 	if protocol == "" {
 		protocol = config.ProtocolHTTP
@@ -215,6 +215,10 @@ func (e *Engine) recordLog(project *compiledProject, r *http.Request, requestBod
 	method := result.Method
 	if method == "" {
 		method = r.Method
+	}
+	var durationMs int64
+	if !start.IsZero() {
+		durationMs = time.Since(start).Milliseconds()
 	}
 	entry := LogEntry{
 		Protocol:        protocol,
@@ -224,6 +228,7 @@ func (e *Engine) recordLog(project *compiledProject, r *http.Request, requestBod
 		RequestHeaders:  flattenHeaders(r.Header),
 		RequestBody:     truncateText(requestBody, maxLogBodyBytes),
 		Status:          result.Status,
+		DurationMs:      durationMs,
 		Matched:         result.Matched,
 		RouteID:         result.RouteID,
 		RouteName:       result.RouteName,

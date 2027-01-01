@@ -71,7 +71,7 @@ func (e *Engine) handleHTTPFile(w http.ResponseWriter, r *http.Request, project 
 		RouteName:       cr.route.Name,
 		ResponseHeaders: headers,
 		ResponseBody:    fmt.Sprintf("[文件响应] %s（%s）", resp.BodyFile, formatFileSize(info.Size())),
-	})
+	}, start)
 }
 
 func (e *Engine) writeFileError(w http.ResponseWriter, r *http.Request, project *compiledProject, cr *compiledRoute, bodyFile, reason, body string, start time.Time) {
@@ -92,7 +92,7 @@ func (e *Engine) writeFileError(w http.ResponseWriter, r *http.Request, project 
 		RouteName:       cr.route.Name,
 		ResponseHeaders: map[string]string{"Content-Type": "application/json; charset=utf-8"},
 		ResponseBody:    string(payload),
-	})
+	}, start)
 }
 
 func formatFileSize(size int64) string {

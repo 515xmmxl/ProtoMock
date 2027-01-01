@@ -98,13 +98,7 @@ function validateProject(project: Project, index: number, endpoints: Array<{ lab
       errors.push(`${rLabel}：路径必须以 / 开头`)
     }
     const match = route.match || {}
-    if (match.path_regex) {
-      try {
-        new RegExp(match.path_regex)
-      } catch {
-        errors.push(`${rLabel}：路径正则表达式非法`)
-      }
-    }
+    // 路径正则与消息正则由后端按 Go 语法校验，避免前端 JS 正则语法差异造成误报
     if (route.protocol === 'websocket' && (match.body_contains || Object.keys(match.json || {}).length > 0)) {
       errors.push(`${rLabel}：WebSocket 路由不支持请求体包含或 JSON 字段匹配`)
     }
@@ -139,13 +133,6 @@ function validateProject(project: Project, index: number, endpoints: Array<{ lab
       ;(route.websocket?.on_message || []).forEach((rule, idx) => {
         const hasMatcher = Boolean((rule.match || '').trim() || (rule.match_regex || '').trim() || Object.keys(rule.match_json || {}).length > 0)
         if (!hasMatcher) errors.push(`${rLabel} 的响应规则 #${idx + 1}：匹配消息、正则或 JSON 字段至少填写一项`)
-        if (rule.match_regex) {
-          try {
-            new RegExp(rule.match_regex)
-          } catch {
-            errors.push(`${rLabel} 的响应规则 #${idx + 1}：正则表达式非法`)
-          }
-        }
         if (!rule.echo && !(rule.send || '').trim()) {
           errors.push(`${rLabel} 的响应规则 #${idx + 1}：需要填写回复内容或勾选回显`)
         }

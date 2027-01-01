@@ -5,6 +5,7 @@ import KeyValueEditor from './KeyValueEditor.vue'
 
 const props = defineProps<{
   route: Route
+  configDir?: string
 }>()
 
 const bodyMode = ref<'inline' | 'file'>('inline')
@@ -110,6 +111,10 @@ function removeResponse(index: number) {
             <span>响应文件路径（相对于配置文件所在目录，或绝对路径）</span>
             <input v-model="route.response.body_file" placeholder="例如 fixtures/users.json" spellcheck="false" />
           </label>
+          <div class="hint">
+            当前配置文件目录：<code>{{ configDir || '-' }}</code>。填写相对路径时会在此目录下查找，例如
+            <code>fixtures/users.json</code>。
+          </div>
           <div class="hint">
             文件内容将原样流式返回，不做模板渲染；修改文件后下次请求立即生效，无需重新保存。未在响应头中设置
             Content-Type 时按文件扩展名推断。

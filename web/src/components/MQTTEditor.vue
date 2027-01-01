@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { MQTTConfig, Project } from '../types'
 import { copyText, ensureProjectMQTT, projectMQTTURL } from '../utils'
 import MQTTDebugPublish from './MQTTDebugPublish.vue'
@@ -11,11 +11,19 @@ const props = defineProps<{
 const mqtt = computed<MQTTConfig>(() => ensureProjectMQTT(props.project))
 const mqttURL = computed(() => projectMQTTURL(props.project))
 
-function updateACLField(field: 'publish' | 'subscribe', raw: string) {
-  const list = raw
+function parseFilters(raw: string): string[] {
+  return raw
     .split(/[,，\n]/)
     .map((item) => item.trim())
     .filter(Boolean)
+}
+
+function sameFilters(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((item, index) => item === b[index])
+}
+
+function updateACLField(field: 'publish' | 'subscribe', raw: string) {
+  const list = parseFilters(raw)
   const acl = mqtt.value.acl ?? {}
   if (list.length > 0) {
     acl[field] = list
@@ -29,15 +37,41 @@ function updateACLField(field: 'publish' | 'subscribe', raw: string) {
   }
 }
 
-const aclPublishText = computed({
-  get: () => (mqtt.value.acl?.publish || []).join(', '),
-  set: (value: string) => updateACLField('publish', value),
-})
+// 输入框保留用户原始文本（含逗号与空格），仅在外部配置变化时重新格式化，避免输入第二个主题时逗号被吞掉
+const aclPublishDraft = ref((mqtt.value.acl?.publish || []).join(', '))
+const aclSubscribeDraft = ref((mqtt.value.acl?.subscribe || []).join(', '))
 
-const aclSubscribeText = computed({
-  get: () => (mqtt.value.acl?.subscribe || []).join(', '),
-  set: (value: string) => updateACLField('subscribe', value),
-})
+watch(
+  () => mqtt.value.acl?.publish || [],
+  (list) => {
+    if (!sameFilters(parseFilters(aclPublishDraft.value), list)) {
+      aclPublishDraft.value = list.join(', ')
+    }
+  },
+)
+watch(
+  () => mqtt.value.acl?.subscribe || [],
+  (list) => {
+    if (!sameFilters(parseFilters(aclSubscribeDraft.value), list)) {
+      aclSubscribeDraft.value = list.join(', ')
+    }
+  },
+)
+watch(
+  () => props.project.id,
+  () => {
+    aclPublishDraft.value = (mqtt.value.acl?.publish || []).join(', ')
+    aclSubscribeDraft.value = (mqtt.value.acl?.subscribe || []).join(', ')
+  },
+)
+
+function onACLPublishInput(event: Event) {
+  updateACLField('publish', (event.target as HTMLInputElement).value)
+}
+
+function onACLSubscribeInput(event: Event) {
+  updateACLField('subscribe', (event.target as HTMLInputElement).value)
+}
 
 const copied = ref(false)
 let copyTimer: number | undefined
@@ -147,7 +181,7 @@ function removePublishReply(index: number) {
         </div>
       </div>
       <p class="rule-section-desc">
-        用户名留空时保持匿名连接；填写后客户端需使用相同用户名与密码连接（新连接生效）。ACL 用于限制允许发布/订阅的主题，多个主题用逗号分隔，支持 + 与 # 通配，留空表示不限制。
+        用户名留空时保持匿名连接；填写后客户端需使用相同用户名与密码连接（新连接生效）。ACL 用于限制允许发布/订阅的主题，多个主题用逗号分隔，支持 + 与 # 通配，留空表示不限制。密码以明文保存在配置文件中，请勿将含密码的配置提交到公开仓库。
       </p>
       <div class="rule-grid">
         <label class="field col-6">
@@ -160,11 +194,21 @@ function removePublishReply(index: number) {
         </label>
         <label class="field col-6">
           <span>允许发布的主题</span>
-          <input v-model="aclPublishText" placeholder="例如 device/+/cmd, device/#" spellcheck="false" />
+          <input
+            v-model="aclPublishDraft"
+            placeholder="例如 device/+/cmd, device/#"
+            spellcheck="false"
+            @input="onACLPublishInput"
+          />
         </label>
         <label class="field col-6">
           <span>允许订阅的主题</span>
-          <input v-model="aclSubscribeText" placeholder="例如 device/#" spellcheck="false" />
+          <input
+            v-model="aclSubscribeDraft"
+            placeholder="例如 device/#"
+            spellcheck="false"
+            @input="onACLSubscribeInput"
+          />
         </label>
       </div>
     </section>

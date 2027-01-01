@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httputil"
@@ -98,9 +99,10 @@ func newRouteProxy(rawURL string) (*httputil.ReverseProxy, error) {
 	}
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
+		payload, _ := json.Marshal(map[string]string{"error": "代理转发失败: " + err.Error()})
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusBadGateway)
-		_, _ = w.Write([]byte(`{"error":"代理转发失败: ` + strings.ReplaceAll(err.Error(), `"`, `'`) + `"}`))
+		_, _ = w.Write(payload)
 	}
 	return proxy, nil
 }
