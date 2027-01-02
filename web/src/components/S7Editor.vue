@@ -615,6 +615,6 @@ onBeforeUnmount(() => window.clearTimeout(copyTimer))
       </template>
     </section>
 
-    <S7MemoryPanel v-if="s7.enabled" :project="project" />
+    <S7MemoryPanel :project="project" />
   </div>
 </template>

@@ -200,7 +200,9 @@ onMounted(load)
     </p>
     <div v-if="notice" class="publish-result ok">{{ notice }}</div>
     <div v-if="error" class="error-box">{{ error }}</div>
-    <div v-if="!enabled" class="rule-empty">S7 服务尚未启用或未保存生效，保存并应用后将在此展示实时内存。</div>
+    <div v-if="!enabled" class="rule-empty">
+      S7 服务当前未启用或尚未保存生效：打开上方“已启用”开关并点击“保存并应用”后，这里会显示实时内存。
+    </div>
     <div v-else-if="blocks.length === 0" class="rule-empty">当前未配置任何内存区块。</div>
     <div v-else class="rule-card s7-memory-card">
       <div class="s7-memory-table-wrap">

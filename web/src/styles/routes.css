@@ -71,6 +71,15 @@
   color: #6ee7b7;
 }
 
+/* MQTT 与 S7 入口使用等宽协议徽章，保证标题与副标题左右对齐 */
+.mqtt-entry .badge,
+.s7-entry .badge {
+  width: 46px;
+  padding-left: 0;
+  padding-right: 0;
+  box-sizing: border-box;
+}
+
 .s7-entry {
   border-color: rgba(251, 191, 36, 0.28);
   background: rgba(251, 191, 36, 0.06);
