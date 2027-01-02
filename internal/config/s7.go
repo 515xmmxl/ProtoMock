@@ -1,6 +1,8 @@
 package config
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -228,17 +230,59 @@ type S7MemoryFile struct {
 
 // ParseS7MemoryFile 解析并校验独立的 S7 内存文件内容。
 func ParseS7MemoryFile(data []byte) ([]S7Block, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, fmt.Errorf("S7 内存文件内容为空")
+	}
 	var file S7MemoryFile
 	if err := yaml.Unmarshal(data, &file); err != nil {
 		return nil, fmt.Errorf("解析 S7 内存文件失败: %w", err)
 	}
-	for i := range file.Blocks {
-		normalizeS7Block(&file.Blocks[i])
-	}
-	if err := validateS7Blocks(file.Blocks, "memory_file.blocks"); err != nil {
+	NormalizeS7Blocks(file.Blocks)
+	if err := ValidateS7Blocks(file.Blocks); err != nil {
 		return nil, err
 	}
 	return file.Blocks, nil
+}
+
+// NormalizeS7Blocks 按配置规范原地规范化区块定义（区域大写、类型/权限小写并补默认值）。
+func NormalizeS7Blocks(blocks []S7Block) {
+	for i := range blocks {
+		normalizeS7Block(&blocks[i])
+	}
+}
+
+// ValidateS7Blocks 校验 S7 区块定义是否合法，错误信息可直接展示给用户。
+func ValidateS7Blocks(blocks []S7Block) error {
+	return validateS7Blocks(blocks, "blocks")
+}
+
+// MarshalS7MemoryYAML 将 S7 区块定义编码为 memory_file 标准 YAML 格式。
+func MarshalS7MemoryYAML(blocks []S7Block) ([]byte, error) {
+	if blocks == nil {
+		blocks = []S7Block{}
+	}
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(S7MemoryFile{Blocks: blocks}); err != nil {
+		return nil, err
+	}
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// MarshalS7MemoryJSON 将 S7 区块定义编码为 memory_file 标准 JSON 格式。
+func MarshalS7MemoryJSON(blocks []S7Block) ([]byte, error) {
+	if blocks == nil {
+		blocks = []S7Block{}
+	}
+	data, err := json.MarshalIndent(S7MemoryFile{Blocks: blocks}, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
 }
 
 // ResolveS7Blocks 返回项目实际生效的内存区块定义：配置了 memory_file 时从该文件读取，否则使用内联 blocks。

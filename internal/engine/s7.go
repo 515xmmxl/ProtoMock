@@ -341,3 +341,104 @@ func (e *Engine) handleS7Write(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "value": value})
 }
+
+type s7ExportRequest struct {
+	ProjectID  string            `json:"project_id"`
+	Format     string            `json:"format"`
+	Blocks     *[]config.S7Block `json:"blocks"`
+	MemoryFile string            `json:"memory_file"`
+}
+
+// handleS7Export 将 S7 区块定义导出为 memory_file 标准 YAML/JSON。
+// 传入 blocks 时导出页面当前（可含未保存修改）配置；未传 blocks 时按项目配置或 memory_file 解析后导出。
+func (e *Engine) handleS7Export(w http.ResponseWriter, r *http.Request) {
+	var req s7ExportRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "解析请求 JSON 失败: " + err.Error()})
+		return
+	}
+	project := e.findProjectForS7(req.ProjectID)
+	if project == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "项目不存在"})
+		return
+	}
+	format := strings.ToLower(strings.TrimSpace(req.Format))
+	if format != "yaml" && format != "json" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format 仅支持 yaml 或 json"})
+		return
+	}
+
+	var blocks []config.S7Block
+	if req.Blocks != nil {
+		blocks = *req.Blocks
+		if blocks == nil {
+			blocks = []config.S7Block{}
+		}
+		config.NormalizeS7Blocks(blocks)
+		if err := config.ValidateS7Blocks(blocks); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "S7 区块配置校验未通过: " + err.Error()})
+			return
+		}
+	} else {
+		s7cfg := project.S7
+		if memFile := strings.TrimSpace(req.MemoryFile); memFile != "" {
+			s7cfg = &config.S7Config{MemoryFile: memFile}
+		}
+		if s7cfg != nil {
+			resolved, err := config.ResolveS7Blocks(e.configDir(), s7cfg)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			blocks = resolved
+		}
+		if blocks == nil {
+			blocks = []config.S7Block{}
+		}
+		// 内联区块可能来自旧配置，导出前同样规范化并校验，保证导出文件可再次导入
+		config.NormalizeS7Blocks(blocks)
+		if err := config.ValidateS7Blocks(blocks); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "S7 区块配置校验未通过: " + err.Error()})
+			return
+		}
+	}
+
+	var (
+		data        []byte
+		contentType string
+		filename    string
+		err         error
+	)
+	if format == "json" {
+		data, err = config.MarshalS7MemoryJSON(blocks)
+		contentType = "application/json; charset=utf-8"
+		filename = "s7-memory.json"
+	} else {
+		data, err = config.MarshalS7MemoryYAML(blocks)
+		contentType = "application/yaml; charset=utf-8"
+		filename = "s7-memory.yaml"
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "导出 S7 配置失败: " + err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+// handleS7ParseMemory 解析上传的 memory_file YAML/JSON，返回校验并规范化后的区块定义。
+func (e *Engine) handleS7ParseMemory(w http.ResponseWriter, r *http.Request) {
+	data, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "读取导入内容失败: " + err.Error()})
+		return
+	}
+	blocks, err := config.ParseS7MemoryFile(data)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"blocks": blocks})
+}

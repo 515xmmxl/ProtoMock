@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
+import { api } from '../api'
 import type { Project, S7Block, S7Value } from '../types'
 import { copyText, downloadText, ensureProjectS7, projectS7URL } from '../utils'
 import { importS7Rows } from '../s7Import'
@@ -33,6 +34,10 @@ const importSummary = ref('')
 const importErrors = ref<string[]>([])
 const importWarnings = ref<string[]>([])
 const importFileInput = ref<HTMLInputElement | null>(null)
+const configFileInput = ref<HTMLInputElement | null>(null)
+const exportingFormat = ref('')
+const configTransferMessage = ref('')
+const configTransferError = ref('')
 const collapsedBlocks = computed(() => getS7CollapseMap('editor', props.project.id))
 const identityCollapsed = computed(() => isS7IdentityCollapsed(props.project.id))
 
@@ -229,6 +234,66 @@ function onValueTypeChange(v: S7Value) {
   if (typeof v.value !== 'number' || !Number.isInteger(v.value)) v.value = 0
 }
 
+function clearTransferStatus() {
+  configTransferMessage.value = ''
+  configTransferError.value = ''
+}
+
+async function exportS7Config(format: 'yaml' | 'json') {
+  if (exportingFormat.value) return
+  clearTransferStatus()
+  exportingFormat.value = format
+  try {
+    const payload = memoryFileActive.value
+      ? { project_id: props.project.id, format, memory_file: (s7.value.memory_file || '').trim() }
+      : { project_id: props.project.id, format, blocks: s7.value.blocks || [] }
+    const text = await api.exportS7Config(payload)
+    const ext = format === 'json' ? 'json' : 'yaml'
+    const filename = `s7-memory-${props.project.id || 'config'}.${ext}`
+    downloadText(filename, text, format === 'json' ? 'application/json;charset=utf-8' : 'application/yaml;charset=utf-8')
+    configTransferMessage.value = `已导出 ${filename}，可直接作为 memory_file 使用，也可通过“导入配置”重新导入`
+  } catch (err) {
+    configTransferError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    exportingFormat.value = ''
+  }
+}
+
+function triggerConfigImport() {
+  configFileInput.value?.click()
+}
+
+async function onConfigImportFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  clearTransferStatus()
+  const memoryFileHint =
+    s7.value.memory_file && s7.value.memory_file.trim()
+      ? '（当前配置了 memory_file，导入后会清空该路径并改用导入的内联区块）'
+      : ''
+  if (
+    !window.confirm(
+      `导入「${file.name}」将覆盖当前项目的全部 S7 区块配置${memoryFileHint}，保存并应用后生效，是否继续？`,
+    )
+  ) {
+    return
+  }
+  try {
+    const text = await file.text()
+    const result = await api.parseS7Memory(text)
+    s7.value.blocks = result.blocks
+    delete s7.value.memory_file
+    replaceS7CollapseMap(collapsedBlocks.value, {})
+    resetImportMessages()
+    const fieldCount = result.blocks.reduce((sum, block) => sum + (block.values?.length || 0), 0)
+    configTransferMessage.value = `已导入 ${result.blocks.length} 个区块、${fieldCount} 个字段；请点击右上角“保存并应用”后生效`
+  } catch (err) {
+    configTransferError.value = err instanceof Error ? err.message : String(err)
+  }
+}
+
 function toggleImport() {
   importOpen.value = !importOpen.value
 }
@@ -406,6 +471,39 @@ onBeforeUnmount(() => window.clearTimeout(copyTimer))
           <button
             class="btn ghost small"
             type="button"
+            :disabled="Boolean(exportingFormat)"
+            title="将当前 S7 区块配置导出为 memory_file 格式 YAML 文件"
+            @click="exportS7Config('yaml')"
+          >
+            {{ exportingFormat === 'yaml' ? '导出中...' : '导出 YAML' }}
+          </button>
+          <button
+            class="btn ghost small"
+            type="button"
+            :disabled="Boolean(exportingFormat)"
+            title="将当前 S7 区块配置导出为 memory_file 格式 JSON 文件"
+            @click="exportS7Config('json')"
+          >
+            {{ exportingFormat === 'json' ? '导出中...' : '导出 JSON' }}
+          </button>
+          <button
+            class="btn ghost small"
+            type="button"
+            title="导入 memory_file 格式的 YAML/JSON 文件，覆盖当前项目的全部 S7 区块"
+            @click="triggerConfigImport"
+          >
+            导入配置
+          </button>
+          <input
+            ref="configFileInput"
+            class="visually-hidden"
+            type="file"
+            accept=".yaml,.yml,.json"
+            @change="onConfigImportFileChange"
+          />
+          <button
+            class="btn ghost small"
+            type="button"
             :disabled="memoryFileActive"
             :title="memoryFileActive ? '使用 memory_file 时请直接编辑文件' : '从表格/CSV/JSON 批量导入测点'"
             @click="toggleImport"
@@ -425,8 +523,11 @@ onBeforeUnmount(() => window.clearTimeout(copyTimer))
       </div>
       <p class="rule-section-desc">
         每个区块定义一段连续内存：I（输入）/ Q（输出）/ M（标志）区按区域唯一，V 区固定映射为 DB1，DB 区按 DB 编号区分。
-        <code>offset</code> 为相对区块起始的相对字节偏移，多字节数值按 S7 大端编码。
+        <code>offset</code> 为相对区块起始的相对字节偏移，多字节数值按 S7 大端编码。支持将当前区块配置导出为 memory_file 格式的
+        YAML/JSON，也支持导入该格式文件覆盖当前区块。
       </p>
+      <div v-if="configTransferMessage" class="publish-result ok s7-transfer-result">{{ configTransferMessage }}</div>
+      <div v-if="configTransferError" class="error-box s7-transfer-result">{{ configTransferError }}</div>
 
       <div v-if="importOpen" class="rule-card s7-import-panel">
         <div class="s7-import-head">

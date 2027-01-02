@@ -1,4 +1,4 @@
-import type { Config, Health, LogEntry, Route, S7MemoryResponse, UpdateInfo } from './types'
+import type { Config, Health, LogEntry, Route, S7Block, S7MemoryResponse, UpdateInfo } from './types'
 
 export interface SaveConfigResult {
   config: Config
@@ -19,6 +19,13 @@ export interface MQTTPublishPayload {
   payload: string
   qos: number
   retain: boolean
+}
+
+export interface S7ExportPayload {
+  project_id: string
+  format: 'yaml' | 'json'
+  blocks?: S7Block[]
+  memory_file?: string
 }
 
 function errorMessage(data: unknown, status: number): string {
@@ -106,6 +113,18 @@ export const api = {
     request<{ ok: boolean; value: unknown }>('/api/s7/write', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+  exportS7Config: (payload: S7ExportPayload) =>
+    requestText('/api/s7/export', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  parseS7Memory: (text: string) =>
+    request<{ blocks: S7Block[] }>('/api/s7/parse-memory', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/yaml; charset=utf-8' },
+      body: text,
     }),
   getLogs: () => request<{ items: LogEntry[] }>('/api/logs'),
   clearLogs: () =>
