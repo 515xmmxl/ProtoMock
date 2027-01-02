@@ -236,7 +236,7 @@ jobs:
     name: 同步 Release 到 Gitee
     needs: [prepare, release]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     permissions:
       contents: read
     steps:
@@ -289,9 +289,17 @@ jobs:
           fi
 
           # 拉取 GitHub Release 全部附件并上传到 Gitee，已存在则跳过
-          EXISTING_NAMES="$(curl "${CURL_RETRY[@]}" --max-time 60 -sS -f "${API}/releases/${RELEASE_ID}/attach_files?access_token=${GITEE_TOKEN}&per_page=100" | jq -r '.[] | (.name // .file)')"
+          list_remote_names() {
+            curl "${CURL_RETRY[@]}" --max-time 60 -sS -f "${API}/releases/${RELEASE_ID}/attach_files?access_token=${GITEE_TOKEN}&per_page=100" \
+              | jq -r '.[] | (.name // .file)'
+          }
+          EXISTING_NAMES="$(list_remote_names)"
           mkdir -p gitee-assets
           gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --dir gitee-assets --clobber
+          # Gitee 上传链路较慢，单文件限时放宽到 10 分钟并允许重试；失败时先确认服务端是否已收到，
+          # 未收到再退避重试；某个附件最终失败也不中断其余附件，最后统一汇总失败清单
+          UPLOAD_ATTEMPTS=3
+          FAILED_NAMES=()
           for FILE in gitee-assets/*; do
             [ -f "${FILE}" ] || continue
             NAME="$(basename "${FILE}")"
@@ -299,22 +307,36 @@ jobs:
               echo "Gitee 附件已存在，跳过：${NAME}"
               continue
             fi
-            if ! curl "${CURL_RETRY[@]}" --max-time 300 -sS -f -X POST "${API}/releases/${RELEASE_ID}/attach_files" \
-              -F "access_token=${GITEE_TOKEN}" \
-              -F "file=@${FILE};filename=${NAME}" >/dev/null; then
-              # 连接重置时服务端可能已收完文件：确认一次，避免重复上传同名附件
-              sleep 5
-              if curl "${CURL_RETRY[@]}" --max-time 60 -sS -f "${API}/releases/${RELEASE_ID}/attach_files?access_token=${GITEE_TOKEN}&per_page=100" \
-                | jq -e --arg name "${NAME}" '[.[] | select((.name // .file) == $name)] | length > 0' >/dev/null; then
-                echo "Gitee 附件重试确认已存在：${NAME}"
-              else
-                echo "上传 Gitee 附件失败：${NAME}" >&2
-                exit 1
+            UPLOADED=0
+            for ATTEMPT in $(seq 1 "${UPLOAD_ATTEMPTS}"); do
+              if curl --connect-timeout 30 --max-time 600 -sS -f -X POST "${API}/releases/${RELEASE_ID}/attach_files" \
+                -F "access_token=${GITEE_TOKEN}" \
+                -F "file=@${FILE};filename=${NAME}" >/dev/null; then
+                UPLOADED=1
+                echo "已上传 Gitee 附件：${NAME}"
+                break
               fi
-            else
-              echo "已上传 Gitee 附件：${NAME}"
+              echo "上传 Gitee 附件失败（第 ${ATTEMPT}/${UPLOAD_ATTEMPTS} 次）：${NAME}" >&2
+              # 连接重置/超时可能发生在服务端已收完文件之后，先确认是否已存在，避免重复上传
+              sleep 5
+              if list_remote_names | grep -Fx "${NAME}" >/dev/null; then
+                UPLOADED=1
+                echo "Gitee 附件确认已存在：${NAME}"
+                break
+              fi
+              if [ "${ATTEMPT}" -lt "${UPLOAD_ATTEMPTS}" ]; then
+                sleep 10
+              fi
+            done
+            if [ "${UPLOADED}" -ne 1 ]; then
+              FAILED_NAMES+=("${NAME}")
+              echo "Gitee 附件最终上传失败：${NAME}" >&2
             fi
           done
+          if [ "${#FAILED_NAMES[@]}" -gt 0 ]; then
+            echo "以下 Gitee 附件上传失败，请到 Gitee Release 页面手动补传：${FAILED_NAMES[*]}" >&2
+            exit 1
+          fi
           echo "Gitee Release：https://gitee.com/${OWNER}/${REPO}/releases/tag/${TAG}"
 
       - name: Gitee 镜像同步结果
