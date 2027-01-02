@@ -106,6 +106,12 @@
             默认匿名连接，也可配置用户名密码与允许发布/订阅的主题 ACL；支持连接后定时推送、客户端订阅命中后推送（退订/断开即停）、收到客户端发布后按主题通配自动回复，
             并支持 QoS、Retain 与模板变量；页面底部“调试发布”可直接向 Broker 发布消息验证订阅端是否收到，并触发命中的自动回复规则。
           </li>
+          <li>
+            <strong>S7</strong>：每个项目可开启独立端口的经典 S7comm 服务端（默认端口 <code>102</code>，ISO-on-TCP），支持 I / Q / M / V / DB
+            区内存读写、区块地址范围与只读权限、常见数据类型（bool、byte、int16/uint16、int32/uint32、float32、float64、定长 string、bytes）与固定初始值；V
+            区映射 DB1，支持独立 <code>memory_file</code> 保存区块定义；仅支持经典 S7comm 绝对地址访问，不支持 S7comm-plus 符号寻址与 SZL 查询；端口 102
+            在 Linux/容器中绑定可能需要权限，可改用高端口。
+          </li>
         </ul>
       </div>
 

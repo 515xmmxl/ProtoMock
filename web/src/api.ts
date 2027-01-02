@@ -1,4 +1,4 @@
-import type { Config, Health, LogEntry, Route, UpdateInfo } from './types'
+import type { Config, Health, LogEntry, Route, S7MemoryResponse, UpdateInfo } from './types'
 
 export interface SaveConfigResult {
   config: Config
@@ -97,6 +97,13 @@ export const api = {
     }),
   publishMQTT: (payload: MQTTPublishPayload) =>
     request<{ ok: boolean }>('/api/mqtt/publish', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getS7Memory: (projectId: string) =>
+    request<S7MemoryResponse>(`/api/s7/memory?project_id=${encodeURIComponent(projectId)}`),
+  writeS7Memory: (payload: { project_id: string; block: number; field: number; value: unknown }) =>
+    request<{ ok: boolean; value: unknown }>('/api/s7/write', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

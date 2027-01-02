@@ -23,6 +23,8 @@ func (e *Engine) adminHandler() http.Handler {
 	mux.HandleFunc("POST /api/reload", e.handleReload)
 	mux.HandleFunc("POST /api/import/routes", e.handleImportRoutes)
 	mux.HandleFunc("POST /api/mqtt/publish", e.handleMQTTPublish)
+	mux.HandleFunc("GET /api/s7/memory", e.handleS7Memory)
+	mux.HandleFunc("POST /api/s7/write", e.handleS7Write)
 	mux.HandleFunc("GET /api/logs", e.handleLogs)
 	mux.HandleFunc("DELETE /api/logs", e.handleClearLogs)
 	mux.HandleFunc("GET /api/logs/stream", e.handleLogStream)

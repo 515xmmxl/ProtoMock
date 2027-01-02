@@ -1,4 +1,4 @@
-import type { Config, LogEntry, MQTTConfig, Project, Route } from './types'
+import type { Config, LogEntry, MQTTConfig, Project, Route, S7Config } from './types'
 
 // 复制文本到剪贴板；浏览器不支持或权限被拒时返回 false
 export async function copyText(text: string): Promise<boolean> {
@@ -32,6 +32,31 @@ export function projectMQTTURL(project: Project): string {
   return `${scheme}://${displayHost(project)}:${port}`
 }
 
+// 按项目配置拼接 S7 服务连接地址（host:port）
+export function projectS7URL(project: Project): string {
+  const port = project.s7?.port || 102
+  return `${displayHost(project)}:${port}`
+}
+
+// 补齐项目 S7 配置默认值，保证界面编辑与配置快照比较稳定
+export function ensureProjectS7(project: Project): S7Config {
+  if (!project.s7) {
+    project.s7 = { enabled: false, port: 102, rack: 0, slot: 1, pdu_size: 480, identity: {}, blocks: [] }
+  }
+  const s7 = project.s7
+  if (!s7.port) s7.port = 102
+  if (s7.rack === undefined) s7.rack = 0
+  if (!s7.slot) s7.slot = 1
+  if (!s7.pdu_size) s7.pdu_size = 480
+  if (!s7.identity) s7.identity = {}
+  if (!s7.blocks) s7.blocks = []
+  for (const block of s7.blocks) {
+    if (!block.access) block.access = 'readwrite'
+    if (!block.values) block.values = []
+  }
+  return s7
+}
+
 // 补齐项目 MQTT 配置默认值；后端 omitempty 会省略默认值 0，页面补齐后下拉框才能正确选中 QoS 0
 export function ensureProjectMQTT(project: Project): MQTTConfig {
   if (!project.mqtt) {
@@ -54,6 +79,7 @@ export function configSnapshot(config: Config): string {
   const copy = JSON.parse(JSON.stringify(config)) as Config
   for (const project of copy.projects) {
     ensureProjectMQTT(project)
+    ensureProjectS7(project)
   }
   return JSON.stringify(copy)
 }

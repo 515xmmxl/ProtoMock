@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { MQTTConfig, Project } from '../types'
+import { getMqttCollapseMap } from '../mqttUiState'
 import { copyText, ensureProjectMQTT, projectMQTTURL } from '../utils'
 import MQTTDebugPublish from './MQTTDebugPublish.vue'
 
@@ -10,6 +11,20 @@ const props = defineProps<{
 
 const mqtt = computed<MQTTConfig>(() => ensureProjectMQTT(props.project))
 const mqttURL = computed(() => projectMQTTURL(props.project))
+const collapsedSections = computed(() => getMqttCollapseMap(props.project.id))
+
+function isSectionCollapsed(id: string): boolean {
+  // 未记录状态的分区与页面刷新后默认收起
+  return collapsedSections.value[id] ?? true
+}
+
+function toggleSection(id: string) {
+  collapsedSections.value[id] = !isSectionCollapsed(id)
+}
+
+function expandSection(id: string) {
+  collapsedSections.value[id] = false
+}
 
 function parseFilters(raw: string): string[] {
   return raw
@@ -88,6 +103,7 @@ async function copyMQTTAddress() {
 onBeforeUnmount(() => window.clearTimeout(copyTimer))
 
 function addConnectPush() {
+  expandSection('on_connect')
   mqtt.value.on_connect!.push({
     topic: 'device/demo/status',
     qos: 0,
@@ -104,6 +120,7 @@ function removeConnectPush(index: number) {
 }
 
 function addSubscribePush() {
+  expandSection('on_subscribe')
   mqtt.value.on_subscribe!.push({
     match: 'device/+/telemetry',
     topic: '{{topic}}',
@@ -121,6 +138,7 @@ function removeSubscribePush(index: number) {
 }
 
 function addPublishReply() {
+  expandSection('on_publish')
   mqtt.value.on_publish!.push({
     match: 'device/+/cmd',
     payload_contains: '',
@@ -174,12 +192,23 @@ function removePublishReply(index: number) {
     </div>
 
     <section class="rule-section">
-      <div class="rule-section-head">
+      <div
+        class="rule-section-head collapsible-head"
+        role="button"
+        tabindex="0"
+        :title="isSectionCollapsed('acl') ? '点击展开访问控制' : '点击收起访问控制'"
+        @click="toggleSection('acl')"
+        @keydown.enter.self.prevent="toggleSection('acl')"
+        @keydown.space.self.prevent="toggleSection('acl')"
+      >
         <div class="rule-section-title">
+          <span :class="['collapse-arrow', { collapsed: isSectionCollapsed('acl') }]">▾</span>
           <span>访问控制</span>
           <span class="muted">auth / acl</span>
         </div>
+        <span class="collapsible-hint">{{ isSectionCollapsed('acl') ? '已收起，点击展开' : '点击收起' }}</span>
       </div>
+      <template v-if="!isSectionCollapsed('acl')">
       <p class="rule-section-desc">
         用户名留空时保持匿名连接；填写后客户端需使用相同用户名与密码连接（新连接生效）。ACL 用于限制允许发布/订阅的主题，多个主题用逗号分隔，支持 + 与 # 通配，留空表示不限制。密码以明文保存在配置文件中，请勿将含密码的配置提交到公开仓库。
       </p>
@@ -211,17 +240,28 @@ function removePublishReply(index: number) {
           />
         </label>
       </div>
+      </template>
     </section>
 
     <section class="rule-section">
-      <div class="rule-section-head">
+      <div
+        class="rule-section-head collapsible-head"
+        role="button"
+        tabindex="0"
+        :title="isSectionCollapsed('on_connect') ? '点击展开连接后主动推送' : '点击收起连接后主动推送'"
+        @click="toggleSection('on_connect')"
+        @keydown.enter.self.prevent="toggleSection('on_connect')"
+        @keydown.space.self.prevent="toggleSection('on_connect')"
+      >
         <div class="rule-section-title">
+          <span :class="['collapse-arrow', { collapsed: isSectionCollapsed('on_connect') }]">▾</span>
           <span>连接后主动推送</span>
           <span class="muted">on_connect</span>
           <span class="count-pill">{{ mqtt.on_connect?.length || 0 }}</span>
         </div>
-        <button class="btn ghost small" type="button" @click="addConnectPush">+ 添加推送</button>
+        <button class="btn ghost small" type="button" @click.stop="addConnectPush">+ 添加推送</button>
       </div>
+      <template v-if="!isSectionCollapsed('on_connect')">
       <p class="rule-section-desc">
         间隔为 0 时仅在延迟后发送一次；间隔大于 0 时按“首次延迟 → 每次间隔”推送，次数为 0 表示持续推送到连接断开。客户端需订阅目标主题才能收到消息。
       </p>
@@ -271,17 +311,28 @@ function removePublishReply(index: number) {
           </label>
         </div>
       </div>
+      </template>
     </section>
 
     <section class="rule-section">
-      <div class="rule-section-head">
+      <div
+        class="rule-section-head collapsible-head"
+        role="button"
+        tabindex="0"
+        :title="isSectionCollapsed('on_subscribe') ? '点击展开订阅命中后推送' : '点击收起订阅命中后推送'"
+        @click="toggleSection('on_subscribe')"
+        @keydown.enter.self.prevent="toggleSection('on_subscribe')"
+        @keydown.space.self.prevent="toggleSection('on_subscribe')"
+      >
         <div class="rule-section-title">
+          <span :class="['collapse-arrow', { collapsed: isSectionCollapsed('on_subscribe') }]">▾</span>
           <span>订阅命中后推送</span>
           <span class="muted">on_subscribe</span>
           <span class="count-pill">{{ mqtt.on_subscribe?.length || 0 }}</span>
         </div>
-        <button class="btn ghost small" type="button" @click="addSubscribePush">+ 添加推送</button>
+        <button class="btn ghost small" type="button" @click.stop="addSubscribePush">+ 添加推送</button>
       </div>
+      <template v-if="!isSectionCollapsed('on_subscribe')">
       <p class="rule-section-desc">
         当客户端订阅的主题与“订阅匹配”存在交集时触发推送，客户端退订或断开连接后该推送立即停止。若客户端使用通配符订阅，请把目标主题填写为具体主题（通配符主题不能直接发布）。
       </p>
@@ -335,17 +386,28 @@ function removePublishReply(index: number) {
           </label>
         </div>
       </div>
+      </template>
     </section>
 
     <section class="rule-section">
-      <div class="rule-section-head">
+      <div
+        class="rule-section-head collapsible-head"
+        role="button"
+        tabindex="0"
+        :title="isSectionCollapsed('on_publish') ? '点击展开收到发布自动回复' : '点击收起收到发布自动回复'"
+        @click="toggleSection('on_publish')"
+        @keydown.enter.self.prevent="toggleSection('on_publish')"
+        @keydown.space.self.prevent="toggleSection('on_publish')"
+      >
         <div class="rule-section-title">
+          <span :class="['collapse-arrow', { collapsed: isSectionCollapsed('on_publish') }]">▾</span>
           <span>收到发布自动回复</span>
           <span class="muted">on_publish</span>
           <span class="count-pill">{{ mqtt.on_publish?.length || 0 }}</span>
         </div>
-        <button class="btn ghost small" type="button" @click="addPublishReply">+ 添加回复</button>
+        <button class="btn ghost small" type="button" @click.stop="addPublishReply">+ 添加回复</button>
       </div>
+      <template v-if="!isSectionCollapsed('on_publish')">
       <p class="rule-section-desc">
         按顺序应用所有命中规则：主题匹配支持 + 与末尾 # 通配，填写“载荷包含文本”后仅在载荷包含该文本时回复。
       </p>
@@ -391,6 +453,7 @@ function removePublishReply(index: number) {
           </label>
         </div>
       </div>
+      </template>
     </section>
 
     <MQTTDebugPublish :project="project" />

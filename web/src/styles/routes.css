@@ -71,6 +71,24 @@
   color: #6ee7b7;
 }
 
+.s7-entry {
+  border-color: rgba(251, 191, 36, 0.28);
+  background: rgba(251, 191, 36, 0.06);
+}
+
+.s7-entry:hover {
+  background: rgba(251, 191, 36, 0.11);
+}
+
+.s7-entry.active {
+  background: rgba(251, 191, 36, 0.15);
+  border-color: rgba(251, 191, 36, 0.55);
+}
+
+.s7-entry .route-item-path b {
+  color: #fcd34d;
+}
+
 .route-list-head {
   display: flex;
   align-items: center;

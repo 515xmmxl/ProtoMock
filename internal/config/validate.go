@@ -90,6 +90,21 @@ func Validate(cfg *Config) error {
 				port:  project.MQTT.Port,
 			})
 		}
+		if err := validateS7(project.S7, label); err != nil {
+			return err
+		}
+		if project.S7 != nil && project.S7.Enabled {
+			for _, earlier := range endpoints {
+				if listenConflict(earlier.host, earlier.port, project.Host, project.S7.Port) {
+					return fmt.Errorf("项目 %q 的 S7 服务监听地址 %s:%d 与%s冲突", label, project.Host, project.S7.Port, earlier.label)
+				}
+			}
+			endpoints = append(endpoints, listenEndpoint{
+				label: fmt.Sprintf("项目 %q 的 S7 服务", label),
+				host:  project.Host,
+				port:  project.S7.Port,
+			})
+		}
 		if err := validateProjectRoutes(project, label); err != nil {
 			return err
 		}

@@ -39,6 +39,9 @@ func (e *Engine) UpdateConfig(next *config.Config, persist bool) (*UpdateResult,
 	if err := config.Validate(next); err != nil {
 		return nil, err
 	}
+	if err := e.validateS7Projects(next.Projects); err != nil {
+		return nil, err
+	}
 	nextState, err := compileRuntime(next)
 	if err != nil {
 		return nil, err
@@ -74,6 +77,7 @@ func (e *Engine) UpdateConfig(next *config.Config, persist bool) (*UpdateResult,
 	e.state.Store(nextState)
 	e.configRevision.Add(1)
 	e.logs.SetLimit(next.LogLimit)
+	e.updateRunningS7(next.Projects)
 	for _, ps := range startList {
 		e.serveProject(ps)
 	}
@@ -105,8 +109,15 @@ func (e *Engine) applyProjectListeners(desired []config.Project) ([]*projectServ
 	}
 	e.serverMu.Unlock()
 
+	oldProjects := make(map[string]config.Project, len(desired))
+	if oldState := e.state.Load(); oldState != nil {
+		for _, project := range oldState.cfg.Projects {
+			oldProjects[project.ID] = project
+		}
+	}
+
 	kept := make(map[string]*projectServer, len(desired))
-	stopped := make(map[string]projectBinding)
+	stopped := make(map[string]config.Project)
 	var toClose []*projectServer
 	for id, ps := range current {
 		project, ok := desiredByID[id]
@@ -114,7 +125,21 @@ func (e *Engine) applyProjectListeners(desired []config.Project) ([]*projectServ
 			kept[id] = ps
 			continue
 		}
-		stopped[id] = ps.binding
+		oldProject, exists := oldProjects[id]
+		if !exists {
+			// 无法还原完整旧配置时至少按旧监听参数重建 HTTP 监听
+			oldProject = config.Project{
+				ID:       id,
+				Name:     id,
+				Host:     ps.binding.host,
+				MockPort: ps.binding.port,
+				TLS:      ps.binding.tls,
+			}
+			if ps.binding.mqttEnabled {
+				oldProject.MQTT = &config.MQTTConfig{Enabled: true, Port: ps.binding.mqttPort}
+			}
+		}
+		stopped[id] = oldProject
 		toClose = append(toClose, ps)
 	}
 	for _, ps := range toClose {
@@ -124,11 +149,11 @@ func (e *Engine) applyProjectListeners(desired []config.Project) ([]*projectServ
 	created := make(map[string]*projectServer, len(desired))
 	var startList []*projectServer
 	for i := range desired {
-		project := &desired[i]
+		project := desired[i]
 		if _, ok := kept[project.ID]; ok {
 			continue
 		}
-		ps, err := e.newProjectServer(project.ID, project.Name, projectBindingFor(project))
+		ps, err := e.newProjectServer(project)
 		if err != nil {
 			for _, unstarted := range created {
 				unstarted.closeNow()
@@ -155,13 +180,13 @@ func (e *Engine) applyProjectListeners(desired []config.Project) ([]*projectServ
 }
 
 // restoreProjectServers 在监听器切换失败时恢复原有项目监听；状态此时仍为旧配置。
-func (e *Engine) restoreProjectServers(kept map[string]*projectServer, stopped map[string]projectBinding) {
+func (e *Engine) restoreProjectServers(kept map[string]*projectServer, stopped map[string]config.Project) {
 	restored := make(map[string]*projectServer, len(kept)+len(stopped))
 	for id, ps := range kept {
 		restored[id] = ps
 	}
-	for id, binding := range stopped {
-		ps, err := e.newProjectServer(id, id, binding)
+	for id, project := range stopped {
+		ps, err := e.newProjectServer(project)
 		if err != nil {
 			slog.Error("恢复项目监听失败", "project", id, "err", err)
 			continue

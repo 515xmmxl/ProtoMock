@@ -376,6 +376,374 @@
   color: #fecaca;
 }
 
+/* S7 配置与实时内存 */
+.s7-config-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.s7-config-grid .field {
+  margin-bottom: 0;
+}
+
+.s7-block-add,
+.s7-value-remove {
+  display: flex;
+  align-items: flex-end;
+}
+
+.s7-value-row {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(8, 13, 25, 0.35);
+}
+
+.s7-value-row .rule-grid {
+  margin-bottom: 0;
+}
+
+.s7-bool-input {
+  min-height: 36px;
+}
+
+.s7-value-empty {
+  margin-top: 10px;
+}
+
+.s7-memory-table-wrap {
+  overflow-x: auto;
+}
+
+.s7-memory-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.s7-memory-table th,
+.s7-memory-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.s7-memory-table th {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 11.5px;
+}
+
+.s7-memory-input {
+  width: 100%;
+  min-width: 120px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: rgba(8, 13, 25, 0.55);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.s7-memory-check {
+  margin: 0;
+}
+
+.s7-memory-actions {
+  display: flex;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.s7-section-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.s7-block-card {
+  padding: 0;
+  overflow: hidden;
+  background: rgba(17, 28, 51, 0.72);
+}
+
+.s7-block-card > .rule-card-head {
+  margin: 0;
+  padding: 10px 14px;
+  background: linear-gradient(90deg, rgba(99, 102, 241, 0.16), rgba(99, 102, 241, 0.05));
+  border-bottom: 1px solid var(--border);
+}
+
+.s7-block-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.s7-block-summary {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.s7-block-body {
+  padding: 14px;
+}
+
+.s7-block-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr)) auto;
+  gap: 12px 14px;
+  align-items: end;
+}
+
+.s7-block-grid .field,
+.s7-value-grid .field {
+  margin-bottom: 0;
+}
+
+.s7-value-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 0.8fr) minmax(0, 1.2fr) minmax(0, 0.8fr) minmax(0, 1.5fr) auto;
+  gap: 12px 14px;
+  align-items: end;
+}
+
+.s7-row-actions {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+}
+
+.s7-row-actions .btn {
+  min-height: 36px;
+  white-space: nowrap;
+}
+
+.s7-import-panel {
+  margin: 4px 0 12px;
+}
+
+.s7-import-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+  font-size: 12.5px;
+}
+
+.s7-import-head .muted {
+  line-height: 1.6;
+}
+
+.s7-import-textarea {
+  width: 100%;
+  min-height: 120px;
+  margin-bottom: 10px;
+  resize: vertical;
+}
+
+.s7-import-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.s7-import-result {
+  margin-top: 10px;
+}
+
+.s7-import-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 8px;
+  color: #fcd34d;
+  font-size: 12px;
+}
+
+.s7-import-errors {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 160px;
+  margin-top: 8px;
+  overflow: auto;
+}
+
+.s7-memory-file-box {
+  margin-bottom: 10px;
+}
+
+.s7-collapsible-head,
+.collapsible-head {
+  cursor: pointer;
+  user-select: none;
+}
+
+.s7-collapsible-hint,
+.collapsible-hint {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.s7-collapsible-head:hover .s7-collapsible-hint,
+.collapsible-head:hover .collapsible-hint {
+  color: #c7d2fe;
+}
+
+.s7-identity-section .s7-collapsible-head {
+  margin-bottom: 0;
+}
+
+.s7-identity-section:not(.collapsed) .s7-collapsible-head {
+  margin-bottom: 8px;
+}
+
+.s7-identity-desc {
+  margin-bottom: 12px;
+}
+
+.s7-memory-file-box .field {
+  margin-bottom: 6px;
+}
+
+.s7-memory-file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.s7-memory-file-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.s7-memory-file-row .btn {
+  flex-shrink: 0;
+  min-height: 36px;
+  white-space: nowrap;
+}
+
+.s7-collapse-arrow,
+.collapse-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 12px;
+  transition: transform 0.15s ease;
+}
+
+.s7-collapse-arrow.collapsed,
+.collapse-arrow.collapsed {
+  transform: rotate(-90deg);
+}
+
+.s7-block-head {
+  cursor: pointer;
+  user-select: none;
+}
+
+.s7-block-card.collapsed .s7-block-head {
+  border-bottom-color: transparent;
+}
+
+.s7-block-field-count {
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.s7-memory-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.s7-memory-table {
+  table-layout: fixed;
+  min-width: 720px;
+}
+
+.s7-memory-col-address {
+  width: 22%;
+}
+
+.s7-memory-col-type {
+  width: 13%;
+}
+
+.s7-memory-col-value {
+  width: 38%;
+}
+
+.s7-memory-col-actions {
+  width: 27%;
+}
+
+.s7-memory-block-row {
+  cursor: pointer;
+  user-select: none;
+  background: rgba(99, 102, 241, 0.12);
+}
+
+.s7-memory-block-row:hover {
+  background: rgba(99, 102, 241, 0.18);
+}
+
+.s7-memory-block-row td {
+  padding: 9px 10px;
+}
+
+.s7-memory-block-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.s7-memory-block-title {
+  color: #c7d2fe;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.s7-memory-block-meta {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.s7-memory-empty {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.s7-memory-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.s7-memory-table td .s7-memory-input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
 @media (max-width: 900px) {
   .rule-grid > .col-8,
   .rule-grid > .col-6,
@@ -383,6 +751,20 @@
   .rule-grid > .col-3,
   .rule-grid > .col-2 {
     grid-column: span 12;
+  }
+
+  .s7-config-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .s7-block-grid,
+  .s7-value-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .s7-row-actions {
+    grid-column: span 2;
+    justify-content: flex-start;
   }
 
   .mqtt-config {

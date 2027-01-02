@@ -1,5 +1,5 @@
 export type RouteProtocol = 'http' | 'sse' | 'websocket'
-export type Protocol = RouteProtocol | 'mqtt'
+export type Protocol = RouteProtocol | 'mqtt' | 's7'
 
 export interface TLSConfig {
   enabled: boolean
@@ -109,6 +109,81 @@ export interface MQTTConfig {
   on_publish?: MQTTPublishRule[]
 }
 
+export type S7Area = 'I' | 'Q' | 'M' | 'V' | 'DB'
+export type S7ValueType =
+  | 'bool'
+  | 'byte'
+  | 'int16'
+  | 'uint16'
+  | 'int32'
+  | 'uint32'
+  | 'float32'
+  | 'float64'
+  | 'string'
+  | 'bytes'
+
+export interface S7Identity {
+  order_number?: string
+  module_type?: string
+  serial_number?: string
+}
+
+export interface S7Value {
+  offset: number
+  bit?: number
+  type: S7ValueType | string
+  length?: number
+  // 编辑器双向绑定使用，实际取值由类型决定（bool/数字/字符串）
+  value: any
+}
+
+export interface S7Block {
+  area: S7Area | string
+  db?: number
+  start?: number
+  size: number
+  access?: 'readwrite' | 'readonly' | string
+  values?: S7Value[]
+}
+
+export interface S7Config {
+  enabled: boolean
+  port: number
+  rack?: number
+  slot?: number
+  pdu_size?: number
+  identity?: S7Identity
+  memory_file?: string
+  blocks?: S7Block[]
+}
+
+export interface S7FieldSnapshot {
+  index: number
+  offset: number
+  bit?: number
+  type: string
+  length?: number
+  value: unknown
+  address: string
+}
+
+export interface S7BlockSnapshot {
+  index: number
+  area: string
+  db?: number
+  start: number
+  size: number
+  access: string
+  fields: S7FieldSnapshot[]
+}
+
+export interface S7MemoryResponse {
+  project_id: string
+  enabled: boolean
+  memory_file?: string
+  blocks: S7BlockSnapshot[]
+}
+
 export interface Route {
   id: string
   name: string
@@ -132,6 +207,7 @@ export interface Project {
   cors: boolean
   tls: TLSConfig
   mqtt?: MQTTConfig
+  s7?: S7Config
   routes: Route[]
 }
 
@@ -147,6 +223,7 @@ export interface HealthProject {
   name: string
   mock_url: string
   mqtt_url?: string
+  s7_url?: string
 }
 
 export interface Health {

@@ -18,6 +18,7 @@ const (
 	ProtocolSSE       = "sse"
 	ProtocolWebSocket = "websocket"
 	ProtocolMQTT      = "mqtt"
+	ProtocolS7        = "s7"
 
 	CurrentVersion = 2
 
@@ -52,6 +53,7 @@ type Project struct {
 	CORS     bool        `json:"cors" yaml:"cors"`
 	TLS      TLSConfig   `json:"tls" yaml:"tls"`
 	MQTT     *MQTTConfig `json:"mqtt,omitempty" yaml:"mqtt,omitempty"`
+	S7       *S7Config   `json:"s7,omitempty" yaml:"s7,omitempty"`
 	Routes   []Route     `json:"routes" yaml:"routes"`
 }
 
@@ -169,6 +171,7 @@ func Normalize(cfg *Config) {
 			project.Name = "未命名项目"
 		}
 		normalizeMQTT(project)
+		normalizeS7(project)
 		for j := range project.Routes {
 			normalizeRoute(&project.Routes[j])
 		}
@@ -329,6 +332,9 @@ func Load(path string) (*Config, error) {
 	}
 	Normalize(cfg)
 	if err := Validate(cfg); err != nil {
+		return nil, err
+	}
+	if err := validateS7MemoryFiles(cfg, filepath.Dir(path)); err != nil {
 		return nil, err
 	}
 	return cfg, nil

@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { parseRouteImportFile } from '../routeImport'
 import type { Config, Project, Route } from '../types'
 import MQTTEditor from './MQTTEditor.vue'
+import S7Editor from './S7Editor.vue'
 import ProjectEditor from './ProjectEditor.vue'
 import RouteEditor from './RouteEditor.vue'
 
@@ -22,7 +23,7 @@ const emit = defineEmits<{
 }>()
 
 const selectedRouteId = ref('')
-const view = ref<'route' | 'project' | 'mqtt'>('route')
+const view = ref<'route' | 'project' | 'mqtt' | 's7'>('route')
 const dragRouteId = ref<string | null>(null)
 const dragTarget = ref<{ id: string; position: 'before' | 'after' } | null>(null)
 const routeSearch = ref('')
@@ -143,6 +144,10 @@ function openProjectSettings() {
 
 function openMQTT() {
   view.value = 'mqtt'
+}
+
+function openS7() {
+  view.value = 's7'
 }
 
 function nextMockPort(): number {
@@ -403,6 +408,22 @@ function methodLabel(route: Route): string {
           </span>
         </button>
 
+        <button
+          :class="['mqtt-entry', 's7-entry', { active: view === 's7' }]"
+          type="button"
+          title="编辑当前项目的 S7 服务端模拟与内存区块"
+          @click="openS7"
+        >
+          <span class="badge protocol-s7">S7</span>
+          <span class="route-item-main">
+            <span class="route-item-name">S7 服务</span>
+            <span class="route-item-path">
+              <b>{{ currentProject?.s7?.enabled ? '已启用' : '未启用' }}</b>
+              :{{ currentProject?.s7?.port || 102 }}
+            </span>
+          </span>
+        </button>
+
         <div class="route-list-head">
           <span>路由列表（{{ filterActive ? `${visibleRoutes.length}/${projectRoutes.length}` : projectRoutes.length }}）</span>
           <div class="route-list-actions">
@@ -477,6 +498,7 @@ function methodLabel(route: Route): string {
       </aside>
 
       <MQTTEditor v-if="view === 'mqtt' && currentProject" :project="currentProject" />
+      <S7Editor v-else-if="view === 's7' && currentProject" :project="currentProject" />
       <ProjectEditor
         v-else-if="view === 'project' && currentProject"
         :project="currentProject"

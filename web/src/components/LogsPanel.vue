@@ -21,6 +21,7 @@ const filterOptions = [
   { value: 'sse', label: 'SSE' },
   { value: 'websocket', label: 'WS' },
   { value: 'mqtt', label: 'MQTT' },
+  { value: 's7', label: 'S7' },
 ]
 const resultFilter = ref<'all' | 'unmatched' | 'error' | 'success'>('all')
 const projectFilter = ref('all')
@@ -208,7 +209,7 @@ function statusText(entry: LogEntry): string {
 
 function rowSummary(entry: LogEntry): string {
   if (entry.protocol === 'websocket') return entry.message || ''
-  if (entry.protocol === 'mqtt') {
+  if (entry.protocol === 'mqtt' || entry.protocol === 's7') {
     if (entry.path && entry.message) return `${entry.path} · ${entry.message}`
     return entry.path || entry.message || ''
   }
@@ -253,7 +254,7 @@ onBeforeUnmount(() => {
       <div>
         <h2>请求日志</h2>
         <p class="muted">
-          实时查看模拟服务的 HTTP、SSE、WebSocket 与 MQTT 交互；仅保留最近 500 条（内存中，重启后清空），每页显示 50 条，点击任意一行展开详情。
+          实时查看模拟服务的 HTTP、SSE、WebSocket、MQTT 与 S7 交互；仅保留最近 500 条（内存中，重启后清空），每页显示 50 条，点击任意一行展开详情。
         </p>
       </div>
       <div class="panel-actions">
@@ -303,6 +304,7 @@ onBeforeUnmount(() => {
           <div v-for="project in props.health.projects" :key="project.id">
             {{ project.name }}：<code>{{ project.mock_url }}</code>
             <template v-if="project.mqtt_url"> / <code>{{ project.mqtt_url }}</code></template>
+            <template v-if="project.s7_url"> / <code>{{ project.s7_url }}</code></template>
           </div>
         </div>
       </div>
@@ -384,15 +386,27 @@ onBeforeUnmount(() => {
                     <pre>{{ pretty(entry.request_headers) }}</pre>
                   </div>
                   <div v-if="entry.request_body" class="detail-block">
-                    <h4>请求体</h4>
+                    <h4>{{ entry.protocol === 's7' ? '原始数据 / 请求' : '请求体' }}</h4>
                     <pre>{{ entry.request_body }}</pre>
                   </div>
                   <div v-if="entry.protocol === 'mqtt' && entry.path" class="detail-block">
                     <h4>主题</h4>
                     <pre>{{ entry.path }}</pre>
                   </div>
+                  <div v-if="entry.protocol === 's7' && entry.path" class="detail-block">
+                    <h4>区域 / 地址</h4>
+                    <pre>{{ entry.path }}</pre>
+                  </div>
                   <div v-if="entry.message" class="detail-block">
-                    <h4>{{ entry.protocol === 'mqtt' ? '消息 / 载荷' : 'WebSocket 消息' }}</h4>
+                    <h4>
+                      {{
+                        entry.protocol === 's7'
+                          ? '说明'
+                          : entry.protocol === 'mqtt'
+                            ? '消息 / 载荷'
+                            : 'WebSocket 消息'
+                      }}
+                    </h4>
                     <pre>{{ entry.message }}</pre>
                   </div>
                   <div v-if="entry.response_headers" class="detail-block">
@@ -400,7 +414,7 @@ onBeforeUnmount(() => {
                     <pre>{{ pretty(entry.response_headers) }}</pre>
                   </div>
                   <div v-if="entry.response_body" class="detail-block">
-                    <h4>响应体</h4>
+                    <h4>{{ entry.protocol === 's7' ? '数据 / 返回码' : '响应体' }}</h4>
                     <pre>{{ entry.response_body }}</pre>
                   </div>
                 </div>

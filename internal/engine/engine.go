@@ -39,6 +39,8 @@ type projectBinding struct {
 	tls         config.TLSConfig
 	mqttEnabled bool
 	mqttPort    int
+	s7Enabled   bool
+	s7Port      int
 }
 
 type projectServer struct {
@@ -47,6 +49,8 @@ type projectServer struct {
 	url      string
 	mqtt     *mqttRuntime
 	mqttURL  string
+	s7       *s7Runtime
+	s7URL    string
 	binding  projectBinding
 }
 
@@ -83,6 +87,7 @@ type projectStatus struct {
 	Name    string `json:"name"`
 	MockURL string `json:"mock_url"`
 	MQTTURL string `json:"mqtt_url,omitempty"`
+	S7URL   string `json:"s7_url,omitempty"`
 }
 
 func New(cfgPath string, cfg *config.Config, version string) (*Engine, error) {
@@ -142,8 +147,8 @@ func (e *Engine) Start() error {
 
 	servers := make(map[string]*projectServer, len(cfg.Projects))
 	for i := range cfg.Projects {
-		project := &cfg.Projects[i]
-		ps, err := e.newProjectServer(project.ID, project.Name, projectBindingFor(project))
+		project := cfg.Projects[i]
+		ps, err := e.newProjectServer(project)
 		if err != nil {
 			for _, created := range servers {
 				created.closeNow()
@@ -179,7 +184,9 @@ func (e *Engine) Start() error {
 	return nil
 }
 
-func (e *Engine) newProjectServer(projectID, projectName string, binding projectBinding) (*projectServer, error) {
+func (e *Engine) newProjectServer(project config.Project) (*projectServer, error) {
+	projectID, projectName := project.ID, project.Name
+	binding := projectBindingFor(&project)
 	addr := net.JoinHostPort(binding.host, strconv.Itoa(binding.port))
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -223,6 +230,24 @@ func (e *Engine) newProjectServer(projectID, projectName string, binding project
 		ps.mqtt = runtime
 		ps.mqttURL = buildMQTTURL(binding.tls.Enabled, binding.host, binding.mqttPort)
 	}
+	if binding.s7Enabled {
+		blocks, resolveErr := config.ResolveS7Blocks(e.configDir(), project.S7)
+		if resolveErr == nil {
+			runtime, s7Err := newS7Runtime(e, &project, blocks)
+			if s7Err == nil {
+				ps.s7 = runtime
+				ps.s7URL = runtime.url
+			}
+			resolveErr = s7Err
+		}
+		if resolveErr != nil {
+			if ps.mqtt != nil {
+				_ = ps.mqtt.close()
+			}
+			_ = listener.Close()
+			return nil, fmt.Errorf("项目 %q 的 S7 服务初始化失败: %w", projectName, resolveErr)
+		}
+	}
 	return ps, nil
 }
 
@@ -231,6 +256,10 @@ func projectBindingFor(project *config.Project) projectBinding {
 	if project.MQTT != nil && project.MQTT.Enabled {
 		binding.mqttEnabled = true
 		binding.mqttPort = project.MQTT.Port
+	}
+	if project.S7 != nil && project.S7.Enabled {
+		binding.s7Enabled = true
+		binding.s7Port = project.S7.Port
 	}
 	return binding
 }
@@ -247,14 +276,28 @@ func (e *Engine) serveProject(ps *projectServer) {
 			_ = ps.mqtt.close()
 		}
 	}
+	if ps.s7 != nil {
+		url := ps.s7URL
+		go func() {
+			if err := ps.s7.serve(); err != nil && !errors.Is(err, net.ErrClosed) {
+				slog.Error("S7 模拟服务异常退出", "url", url, "err", err)
+				_ = ps.s7.close()
+			}
+		}()
+	}
 }
 
-// shutdown 优雅关闭项目的 HTTP 模拟服务与 MQTT Broker。
+// shutdown 优雅关闭项目的 HTTP 模拟服务、MQTT Broker 与 S7 服务端。
 func (ps *projectServer) shutdown(ctx context.Context) error {
 	var errs []error
 	if ps.mqtt != nil {
 		if err := ps.mqtt.close(); err != nil {
 			errs = append(errs, fmt.Errorf("关闭 MQTT 服务失败: %w", err))
+		}
+	}
+	if ps.s7 != nil {
+		if err := ps.s7.close(); err != nil {
+			errs = append(errs, fmt.Errorf("关闭 S7 服务失败: %w", err))
 		}
 	}
 	if err := ps.server.Shutdown(ctx); err != nil {
@@ -267,6 +310,9 @@ func (ps *projectServer) shutdown(ctx context.Context) error {
 func (ps *projectServer) closeNow() {
 	if ps.mqtt != nil {
 		_ = ps.mqtt.close()
+	}
+	if ps.s7 != nil {
+		_ = ps.s7.close()
 	}
 	_ = ps.server.Close()
 }
@@ -352,6 +398,7 @@ func (e *Engine) projectStatuses() []projectStatus {
 		if ps, ok := e.projectServers[id]; ok {
 			item.MockURL = ps.url
 			item.MQTTURL = ps.mqttURL
+			item.S7URL = ps.s7URL
 		}
 		list = append(list, item)
 	}

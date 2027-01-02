@@ -1,12 +1,13 @@
 # ProtoMock
 
-本地优先、单文件分发的 **HTTP / HTTPS / WebSocket / SSE / MQTT** 协议模拟器。配置好路径与响应，就能直接用 Postman、curl、浏览器、WebSocket 或 MQTT 客户端调通接口，并内置 Web 管理台查看实时请求日志。
+本地优先、单文件分发的 **HTTP / HTTPS / WebSocket / SSE / MQTT / S7** 协议模拟器。配置好路径与响应，就能直接用 Postman、curl、浏览器、WebSocket、MQTT 或 S7 客户端调通接口与 PLC 采集链路，并内置 Web 管理台查看实时请求日志。
 
 ## 功能特性
 
 - **HTTP / HTTPS**：方法、路径参数 `{id}`、路径通配 `*` / 末尾 `**`、`match.path_regex` 正则匹配、查询参数/请求头/JSON 字段（`match.json`）/请求体包含匹配、状态码、响应头、延迟、多路由顺序匹配、CORS 预检；响应体支持内联模板或引用本地文件流式返回（`response.body_file`）；支持 `responses` 按次数返回不同响应（状态流转）、`drop` 延迟后断开连接（模拟超时/网络异常）、`proxy` 转发到上游
 - **WebSocket / WSS**：连接后主动推送与周期定时推送（支持次数上限或持续推送）、收到消息按规则回复（精确匹配、`*` 通配、`match_regex` 正则、`match_json` JSON 字段匹配）、原样回显、延迟、递增序号与时间模板
 - **MQTT / MQTTS**：每个项目可选开启独立内嵌 MQTT Broker（默认端口 `1883`，默认匿名连接，可配置用户名密码与主题 ACL），多客户端按主题正常转发；支持连接后主动/定时推送、客户端订阅命中后推送（退订或断开即停）、收到客户端发布后按主题通配自动回复，支持 QoS 0/1/2、Retain 与 `{{seq}}`、`{{topic}}`、`{{payload}}`、`{{json}}` 等模板变量；管理台内置调试发布
+- **S7 / S7comm**：每个项目可选开启内嵌西门子 S7 服务端模拟（纯 Go 实现，经典 S7comm 绝对地址访问，ISO-on-TCP，默认端口 `102`），支持 I / Q / M / V / DB 区内存读写、区块地址范围与只读权限、常见数据类型（bool、byte、int16/uint16、int32/uint32、float32、float64、定长 string、bytes）及固定初始值持久化；可把区块定义放入独立 `memory_file`；管理台可查看并写入实时内存、按需保存为初始值
 - **SSE**：配置事件名、数据、推送间隔与次数，自动 flush 流式输出
 - **项目管理**：一个 ProtoMock 进程可同时运行多个项目，每个项目独立配置监听地址、端口、CORS 与 TLS，路由支持启用/停用；首次启动默认包含“演示项目”及 5 条示例路由；支持从 OpenAPI（JSON/YAML）与 HAR 文件导入生成路由
 - **响应模板**：`{{path "id"}}`、`{{query "k"}}`、`{{header "X-Token"}}`、`{{body}}`、`{{json "id"}}`、`{{lookup "fixtures/users.json" "id" "1"}}`、`{{uuid}}`、`{{now "15:04:05"}}`、`{{randomInt 1 100}}`、`{{randomString 8}}` 等，并支持 `with` / `if` / `else` 组合按入参返回不同内容
@@ -82,7 +83,7 @@ docker run --rm -p 3000:3000 -p 3100:3100 -p 1883:1883 \
   ghcr.io/515xmmxl/protomock:latest
 ```
 
-容器内默认配置路径为 `/data/protomock.yaml`（首次启动自动生成示例配置）；也可以挂载自己的配置文件（启用 MQTT 时需映射对应端口，默认 `1883`）：
+容器内默认配置路径为 `/data/protomock.yaml`（首次启动自动生成示例配置）；也可以挂载自己的配置文件（启用 MQTT 时需映射对应端口，默认 `1883`；启用 S7 时需映射对应端口，默认 `102`，非 root 运行时可改用高端口）：
 
 ```bash
 docker run --rm -p 3000:3000 -p 3100:3100 -p 1883:1883 \
@@ -129,6 +130,26 @@ projects:
         - match: device/+/cmd
           topic: '{{topic}}/ack'
           payload: '{"ok":true,"cmd":"{{json "cmd"}}"}'
+    s7:                  # 可选：项目级 S7 服务端模拟，默认未启用
+      enabled: false
+      port: 102          # ISO-on-TCP 端口，不能与管理台、HTTP、MQTT 端口冲突
+      rack: 0
+      slot: 1
+      pdu_size: 480      # 协商 PDU 上限（240-960）
+      memory_file: ""    # 可选：独立内存文件（顶层 blocks:），与 blocks 二选一
+      blocks:
+        - area: I        # I / Q / M / V / DB；V 固定映射为 DB1
+          size: 64
+          access: readwrite   # readwrite | readonly
+          values:
+            - { offset: 0, bit: 0, type: bool, value: true }
+        - area: DB
+          db: 1
+          size: 256
+          values:
+            - { offset: 0, type: float32, value: 12.5 }      # DB1.DBD0
+            - { offset: 4, type: int16, value: 100 }         # DB1.DBW4
+            - { offset: 6, type: string, length: 16, value: "MOCK-01" }
     routes:
       - id: user-detail
         name: 用户详情
@@ -203,6 +224,7 @@ projects:
 - **SSE**：`count` 缺省为 1，`interval_ms` 缺省为 0（立即发送下一条）；事件 `data`、`event`、`id` 均支持模板。
 - **WebSocket**：模拟地址为 `ws://`（开启 TLS 为 `wss://`）。`on_connect` 中 `interval_ms` 为 0 时按 `delay_ms` 延迟发送一次；`interval_ms > 0` 时周期推送，`count` 为 0 表示持续推送到连接断开，周期推送在后台独立运行，不阻塞客户端消息处理。省略 `on_message` 字段时默认原样回显任意消息；显式配置 `on_message: []` 表示不回复客户端消息；规则中必须提供 `send` 或 `echo`，只应用第一条命中的规则。规则可用 `match_regex` 按正则匹配消息（优先于精确匹配）、用 `match_json` 按 JSON 字段路径精确匹配消息（需全部满足）。
 - **MQTT**：每个项目可选开启独立端口的 MQTT Broker（地址 `mqtt://host:port`，开启项目 TLS 为 `mqtts://`，默认端口 `1883`，默认匿名连接，客户端之间按主题正常转发）。配置 `username` / `password` 后客户端需使用相同凭据连接（密码明文保存在配置文件中，请勿将含密码的配置提交到公开仓库）；`acl.publish` / `acl.subscribe` 可限制允许发布/订阅的主题过滤器（留空不限制，订阅过滤器需完全落在允许范围内）。`on_connect`、`on_subscribe`、`on_publish` 规则均支持 `topic`（目标主题，支持 `{{topic}}` 等模板）、`qos`（0/1/2）、`retain`、`payload`；推送规则支持 `delay_ms`、`interval_ms`（0 表示只发一次）、`count`（0 表示持续推送）。`on_subscribe.match` 与 `on_publish.match` 支持 MQTT 主题通配符 `+` / `#`；`on_publish` 可用 `payload_contains` 进一步过滤载荷，按顺序应用**所有**命中的规则。订阅触发的推送在退订或断开后立即停止；MQTT 规则与认证配置变更保存后热生效，已连接的客户端重连后按新规则执行。管理台“调试发布”发布消息时也会按当前配置应用命中的 `on_publish` 自动回复规则。
+- **S7**：每个项目可选开启独立端口的经典 S7comm 服务端（连接地址为 `host:port`，默认端口 `102`），支持 TPKT/COTP 连接与 Setup Communication、Read Var / Write Var 多变量读写、I（PE，`0x81`）/ Q（PA，`0x82`）/ M（MK，`0x83`）/ DB（`0x84`）区、V 区映射 DB1，以及位、字节、字、双字、浮点等常见传输尺寸。区块通过 `blocks` 定义 `area`、`db`（仅 DB/V）、`start`、`size`、`access`（`readonly` 时拒绝写入并返回 S7 访问拒绝码）；`values` 定义类型化固定初始值，`offset` 为相对区块起始的字节偏移，多字节数值按 S7 大端编码，字段区间不能重叠；`string` 为定长原始字节（非 S7 STRING 头），`bytes` 使用十六进制字符串，`bool` 使用 `offset` + `bit`。管理台“S7 服务”支持批量导入测点：可直接粘贴 Excel 表格或上传 CSV/TXT/JSON，列格式为 `地址,类型,初始值,长度`（支持表头、多列忽略、`DB1.DBD0` / `DB1.DBX0.0` / `M0.0` / `MW6` / `IW2` / `V0.0` 等地址写法），未定义区块会自动创建并按 16 字节对齐扩展。也可用 `memory_file` 指向独立 YAML/JSON 文件（顶层 `blocks:`，相对路径基于配置文件所在目录，与内联 `blocks` 互斥），修改文件后保存/重载生效。运行时客户端或管理台写入只改内存，不覆盖配置初始值；管理台“保存初始值”再保存并应用后持久化。仅支持经典 S7comm 绝对地址访问（S7-1200/1500 需使用非优化 DB），不支持 S7comm-plus 符号寻址、程序下载与 SZL 查询；端口 102 在 Linux/容器内绑定需要 root 或 `CAP_NET_BIND_SERVICE`，可改用高端口。高频读取日志会按连接采样限流（500ms 内合并次数）。
 - **保存与热生效**：管理台修改路由、匹配条件、启停状态、CORS、项目监听地址/端口或 TLS 后保存立即生效并写回 YAML（含监听器热重绑与失败回滚），无需重启进程；管理台自身的监听地址/端口变更也会自动切换并提示页面跳转。“从文件重新加载”会丢弃未保存修改，重新读取磁盘上的 YAML 并应用；手工编辑配置文件保存后也会自动热重载。
 - **HTTPS / WSS**：按项目启用 `tls.enabled: true` 且未提供证书时，启动或保存时生成自签证书（含 `localhost`、`127.0.0.1`），客户端需忽略证书校验；正式环境建议配置 `cert_file` / `key_file`，相对路径按配置文件所在目录解析（与响应文件一致），也支持绝对路径。
 
@@ -242,8 +264,8 @@ projects:
 
 启动后访问 `http://127.0.0.1:3100`：
 
-- **模拟路由**：左侧切换/新建项目并可进入“项目设置”（名称、监听地址、端口、CORS、TLS）或“MQTT 服务”（启用开关、MQTT 端口、用户名密码与主题 ACL、连接/订阅推送与自动回复规则、调试发布）；路由列表支持搜索与协议筛选，可导入 OpenAPI（JSON/YAML）或 HAR 文件生成路由，新增路由后可用开关启用/停用，拖拽左侧手柄调整匹配顺序（筛选状态下暂停拖拽）。右侧按协议编辑名称、方法、路径、匹配条件、HTTP 响应（含多响应、断连、代理转发）/ SSE 事件 / WebSocket 规则，顶部可复制当前路由、将当前路由移动到其他项目；模拟地址支持一键复制；顶部一键保存并立即生效；有未保存修改时顶部与保存按钮旁会提示，保存前自动做字段级校验并列出错误
-- **请求日志**：实时展示 HTTP、SSE、WebSocket、MQTT 记录（含所属项目），支持按协议、项目、结果（成功/失败/未命中）筛选、关键词搜索、分页浏览（每页 50 条）与点击展开请求头/请求体/响应详情；展开后可复制为 curl、导出 JSON，HTTP 记录可一键“保存为路由”生成路由草稿；仅保存在内存中，默认保留最近 500 条（`log_limit` 可调），重启或清空后释放，不写入磁盘
+- **模拟路由**：左侧切换/新建项目并可进入“项目设置”（名称、监听地址、端口、CORS、TLS）、“MQTT 服务”（启用开关、MQTT 端口、用户名密码与主题 ACL、连接/订阅推送与自动回复规则、调试发布）或“S7 服务”（启用开关、端口、Rack/Slot/PDU、CPUID 标识、内存区块与字段初始值、独立 memory_file、实时内存查看与写入）；路由列表支持搜索与协议筛选，可导入 OpenAPI（JSON/YAML）或 HAR 文件生成路由，新增路由后可用开关启用/停用，拖拽左侧手柄调整匹配顺序（筛选状态下暂停拖拽）。右侧按协议编辑名称、方法、路径、匹配条件、HTTP 响应（含多响应、断连、代理转发）/ SSE 事件 / WebSocket 规则，顶部可复制当前路由、将当前路由移动到其他项目；模拟地址支持一键复制；顶部一键保存并立即生效；有未保存修改时顶部与保存按钮旁会提示，保存前自动做字段级校验并列出错误
+- **请求日志**：实时展示 HTTP、SSE、WebSocket、MQTT、S7 记录（含所属项目），支持按协议、项目、结果（成功/失败/未命中）筛选、关键词搜索、分页浏览（每页 50 条）与点击展开请求头/请求体/响应详情；展开后可复制为 curl、导出 JSON，HTTP 记录可一键“保存为路由”生成路由草稿；仅保存在内存中，默认保留最近 500 条（`log_limit` 可调），重启或清空后释放，不写入磁盘
 - **服务设置**：修改管理台监听地址与端口、日志保留条数（保存后自动切换/生效），查看版本、管理台地址、配置文件、各项目模拟地址与快速验证命令，支持从文件重新加载以及配置导入 / 导出（YAML）
 - **使用说明**：内置中文快速上手、项目与路由、模板变量、配置文件示例与常见问题
 - **更新检查**：打开管理台时自动查询 Gitee / GitHub Releases 最新稳定版本（优先 Gitee 镜像，当前源缺少匹配平台的安装包时再回退 GitHub），发现新版本在页面顶部提示下载与更新说明；左下角可手动“检查更新”
@@ -260,6 +282,8 @@ projects:
 | `POST` | `/api/reload` | 从配置文件重新加载并应用 |
 | `POST` | `/api/import/routes?format=openapi\|har` | 解析 OpenAPI / HAR 文件文本并返回路由草稿（不修改配置） |
 | `POST` | `/api/mqtt/publish` | 向指定项目的 MQTT Broker 发布一条调试消息 |
+| `GET` | `/api/s7/memory?project_id=...` | 查看指定项目 S7 实时内存区块与字段值 |
+| `POST` | `/api/s7/write` | 写入指定项目 S7 运行时内存字段（`project_id`、`block`、`field`、`value`） |
 | `GET` | `/api/logs` | 最近 500 条日志（新的在前，含 `project_id` / `project_name`） |
 | `DELETE` | `/api/logs` | 清空日志 |
 | `GET` | `/api/logs/stream` | 日志实时 SSE 流 |
@@ -303,7 +327,8 @@ cd web && npm run dev
 ```text
 cmd/protomock/           CLI 入口（serve 默认命令、init、version）
 internal/config/         配置结构、默认值、校验与 YAML 读写
-internal/engine/         协议匹配引擎、HTTP/SSE/WebSocket/MQTT 处理、管理 API、日志
+internal/engine/         协议匹配引擎、HTTP/SSE/WebSocket/MQTT/S7 处理、管理 API、日志
+internal/s7/             纯 Go S7comm 服务端协议内核与内存模型
 internal/tmpl/           响应模板函数
 internal/webui/          内嵌前端资源（占位页与构建产物切换）
 internal/openbrowser/    启动后打开默认浏览器
